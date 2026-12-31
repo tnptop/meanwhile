@@ -8,7 +8,9 @@ Meanwhile helps you find the work you chose to track and return to the discussio
 
 **Task** — Work toward one outcome you can accept, pause or abandon independently. Assessing a change and shipping it can be separate tasks.
 
-**Brief** — The agreed purpose, scope, constraints and acceptance criteria of a **task**. Its objective answers “What are we trying to achieve?”
+**Brief** — The agreed purpose, scope, assumptions, constraints and acceptance criteria of a **task**. Its objective answers “What are we trying to achieve?”
+
+**Engineering plan** — How the team intends to deliver and verify the outcome in a **brief**. [Working in parallel](docs/design/2026-12-31-working-in-parallel.md) explains when a change needs a new decision.
 
 **Checkpoint** — A record of where work stopped, what remains open and what to consider next.
 

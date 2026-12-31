@@ -7,10 +7,11 @@
 | What should it feel like to return from a meeting? | [The mental workplace](vision/2026-12-31-the-mental-workplace.md) | Proposal |
 | How can I scroll back if the model starts fresh? | [Conversation lifetimes](design/2026-12-28-conversation-lifetimes.md) | Proposal |
 | What changes when I ask about another task? | [Continuity and coordination](design/2026-12-28-continuity-and-coordination.md) | Accepted |
+| When should independent work come back to the team? | [Working in parallel](design/2026-12-31-working-in-parallel.md) | Proposal |
 
 ## Implementation planning
 
-**Start with [M0](plans/2026-12-31-m0-foundation.md) for the first implementation.** Stop once both command names open the same empty workspace. M1 adds selected work. A later milestone will use that evidence for Bearings.
+**Next up is [M1a](plans/2026-12-31-m1-work-index.md#m1a-persist-the-work-index).** M0 opens an empty workspace. M1a adds organization and storage, M1b connects local sources and M1c checks what changed. Bearings comes later.
 
 | Question | Read | Status |
 |---|---|---|

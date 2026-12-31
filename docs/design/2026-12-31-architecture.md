@@ -33,7 +33,7 @@ No web server, background watcher or agent runtime is required for these milesto
 |---|---|---|
 | Meanwhile | Project names, task identifiers, confirmed objectives, archive state and conversation links | A refresh cannot overwrite a user decision. |
 | Harness | Session identifier, original messages, tool records and linked transcripts | Read selected evidence on demand. Identify its source and time. |
-| Optional task notes | Suggested objectives, earlier checkpoints and session associations | Show their origin. Let the user review a suggestion before adopting it. |
+| Optional task notes | Suggested objectives, checkpoints, session associations, worktree paths and ownership records | Show their origin. Let the user review a suggested grouping. Leave ownership with its source. |
 
 Keep a last-known title, activity time and source reference for each selected session. Leave full transcripts in place. Private local storage belongs outside the checkout by default. Never put raw messages or credentials in diagnostics.
 
@@ -50,10 +50,10 @@ Keep a last-known title, activity time and source reference for each selected se
 
 For the first release, treat each selected session as distinct. If OpenCode explicitly references a Claude transcript, treat that file as evidence belonging exclusively to the OpenCode session. Omit it from the Claude Code picker when the mapping is known. If the mapping is missing, do not guess from similar text.
 
-An optional notes adapter can suggest an objective or checkpoint. It cannot import additional sessions automatically. The [M1 plan](../plans/2026-12-31-m1-work-index.md) covers retries and conflicts.
+An optional notes adapter can propose one conversation for the sessions explicitly linked to an anchor. A later import can propose new links. The user confirms each selection. The [M1 plan](../plans/2026-12-31-m1-work-index.md) covers retries and conflicts.
 
 ## Keep observation separate from judgment
 
 The work index can show a recorded checkpoint, the last message and whether execution can be verified. It cannot infer that the recipient accepted a delivery or that a question still blocks work. A future partner should be able to cite the same records the user can inspect.
 
-**Next step** — [Make the empty workspace executable in M0](../plans/2026-12-31-m0-foundation.md).
+**Next step** — [Organize work using a synthetic source in M1a](../plans/2026-12-31-m1-work-index.md#m1a-persist-the-work-index).
