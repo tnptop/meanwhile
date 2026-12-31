@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
+import { previewImport } from '../dist/import.js';
+import { reporting, unassigned } from './fixtures.mjs';
 
 // Install the actual package once. No test reads the user's workspace.
 const temp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-'));
@@ -52,7 +54,7 @@ test('both executable names share the default workspace across directories', () 
   expectEmpty(run('meanwhile'));
   {
     using db = new DatabaseSync(file);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
     db.exec("CREATE TABLE sentinel (value TEXT); INSERT INTO sentinel VALUES ('keep')");
   }
   const before = readFileSync(file);
@@ -77,7 +79,9 @@ test('help and invalid commands never open storage', () => {
   const help = run('meanwhile', ['--help']);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /list/);
-  for (const args of [['unknown'], ['list', 'extra']]) {
+  for (const args of [['unknown'], ['list', 'extra'], ['show'], ['archive', 'c1'],
+    ['show', 't0'], ['show', 't1.5'], ['restore', 't1', 't2'], ['import', '--invalid'],
+    ['discover', '--all', '--anchors'], ['discover', '--unknown'], ['name-project', 'one']]) {
     const bad = run('plang', args);
     assert.equal(bad.status, 2);
     assert.match(bad.stderr, /usage|--help/i);
@@ -109,7 +113,7 @@ for (const kind of ['empty', 'corrupt', 'unrelated', 'newer']) {
     } else {
       if (kind === 'newer') expectEmpty(run('meanwhile'));
       using db = new DatabaseSync(file);
-      db.exec(kind === 'newer' ? 'PRAGMA user_version = 2' : 'CREATE TABLE unrelated (id INTEGER)');
+      db.exec(kind === 'newer' ? 'PRAGMA user_version = 4' : 'CREATE TABLE unrelated (id INTEGER)');
     }
     const before = readFileSync(file);
     const result = run('plang', [], {}, temp.path);
@@ -120,3 +124,66 @@ for (const kind of ['empty', 'corrupt', 'unrelated', 'newer']) {
     assert.deepEqual(readFileSync(file), before);
   });
 }
+
+test('installed commands recover, inspect and archive only the selected work', () => {
+  const { dir, run } = workspace();
+  const { projectId, taskId, conversationIds } = previewImport(dir, reporting).confirm();
+  previewImport(dir, unassigned(projectId)).confirm();
+  const id = `t${taskId}`;
+  const review = `c${conversationIds[1]}`;
+  function launch(name, ...args) {
+    const result = run(name, args, {}, temp.path);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    return result.stdout;
+  }
+
+  const list = launch('plang', 'list');
+  assert.match(list, /Reporting.*Correct repeat orders.*Counting rule.*Export review.*Unassigned.*Open questions/s);
+  const detail = launch('meanwhile', 'show', id);
+  assert.match(detail, /Keep stores separate/);
+  assert.match(detail, /alpha \/ start.*alpha \/ continued|alpha \/ continued.*alpha \/ start/s);
+  assert.match(detail, /beta \/ start/);
+  assert.doesNotMatch(detail, /Open questions/);
+  const one = launch('plang', 'show', review);
+  assert.match(one, /fixture:\/\/beta\/start/);
+  assert.doesNotMatch(one, /Counting rule|alpha/);
+
+  launch('meanwhile', 'archive', id);
+  const archived = launch('plang');
+  assert.doesNotMatch(archived, /Correct repeat orders|Counting rule|Export review/);
+  assert.match(archived, /Open questions/);
+  assert.match(launch('plang', 'list', '--archived'), /Correct repeat orders.*\[archived\]/);
+  assert.match(launch('meanwhile', 'show', review), /\[archived\]/);
+  launch('plang', 'restore', id);
+  assert.equal(launch('meanwhile'), list);
+  assert.equal(launch('plang', 'show', id), detail);
+});
+
+test('missing IDs fail clearly and never change other tasks', () => {
+  const { dir, run } = workspace();
+  previewImport(dir, reporting).confirm();
+  const before = run('plang').stdout;
+  for (const args of [['show', 'c99'], ['archive', 't99'], ['restore', 't99']]) {
+    const result = run('meanwhile', args);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /99/);
+  }
+  assert.equal(run('plang').stdout, before);
+});
+
+test('installed commands discover notes with no harness or existing workspace', () => {
+  const { dir, home, run } = workspace();
+  const notes = join(home, 'notes', 'platform');
+  mkdirSync(notes, { recursive: true });
+  writeFileSync(join(notes, 'change.md'), 'STATE 2026-12-18 | PARKED | next: Confirm\nReview !12\u001b[31m\n');
+  const env = { MEANWHILE_ANCHORS: join(home, 'notes') };
+  for (const command of ['plang', 'meanwhile']) {
+    const result = run(command, ['discover', '!12'], env, temp.path);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /platform.*Parked.*Review !12.*history unavailable/s);
+    assert.doesNotMatch(result.stdout, /\u001b|\.md|\.claude/);
+  }
+  assert.equal(existsSync(dir), false);
+});

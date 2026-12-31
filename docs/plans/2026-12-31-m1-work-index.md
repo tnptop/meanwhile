@@ -8,7 +8,7 @@
 
 ## The first useful journey
 
-1. Run `meanwhile import`. Choose which local sources to inspect. Select a Claude Code discussion and an OpenCode review. Leave an unrelated session unchecked.
+1. Run `meanwhile import --manual` to choose which local sources to inspect. Select a Claude Code discussion and an OpenCode review. Leave an unrelated session unchecked.
 2. Create the **Reporting** project and the **Correct repeat orders** task. Enter an objective or edit a suggested one. Keep the two discussions separate under that task.
 3. Review the proposed links and confirm. Exit, close the terminal and open a new one in a different directory.
 4. Run `plang list`. Find the task and use its stable identifier to inspect either conversation. Read the latest exchange and open earlier messages in that session.
@@ -59,11 +59,15 @@ Identify each session by its source and harness session identifier. A session be
 | Individual sessions | One conversation per session. Let the user group them or attach them to an existing conversation. |
 | An existing anchor | One conversation for the sessions explicitly linked by the source. Show the links and let the user adjust them. A task is optional. |
 
+**Select all matching groups with `*`.** Include parked groups and groups outside the short list. Keep unlinked sessions available for manual selection. Preserve project boundaries and existing task assignments. Ask which group owns a shared session. Save the confirmed batch in one transaction.
+
+**Propose one task per anchor** when the note supplies an objective. Use the recognizable conversation title and the recorded objective. On confirmation, attach the task to the existing unassigned conversation or create a new conversation. A later import preserves the confirmed task and objective. Allow several conversations under one task through explicit selection.
+
 An **anchor** is a source record for a stream of work. It can point to a history of sessions, an objective, a checkpoint or a working directory. Only suggest a group when the source supplies the links. Show missing or ambiguous references separately. Keep individual selection available even when the user has no anchors.
 
 For example, a review continues across three sessions. The user imports two and leaves the third unchecked. A later import shows the two existing links and offers the third for confirmation. If the source later drops an association, keep the user's confirmed links.
 
-**Preview before writing.** Display the harness, source, title, session identifier and last known activity. Read only the source metadata needed to identify candidates. If a title is unavailable, show the identifier. Do not index the full backlog.
+**Preview before writing.** Start with the same project groups and titles as discovery. Number only the entries with linked history. Show the proposed conversation, project, history counts and last checkpoint when available. Keep the harness, source, title, session identifier and last known activity available through `details`. Show the full preview for moves and replacements. Read only the source metadata needed to identify candidates. If a title is unavailable, show the identifier. Do not index the full backlog.
 
 Let the user create or select a project, create or select a task, or leave a conversation unassigned. Save one confirmed selection in one transaction. Cancel or roll back the whole selection if a required record cannot be saved.
 
