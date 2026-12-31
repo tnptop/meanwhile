@@ -8,6 +8,18 @@
 | How can I scroll back if the model starts fresh? | [Conversation lifetimes](design/2026-12-28-conversation-lifetimes.md) | Proposal |
 | What changes when I ask about another task? | [Continuity and coordination](design/2026-12-28-continuity-and-coordination.md) | Accepted |
 
+## Implementation planning
+
+**Start with [M0](plans/2026-12-31-m0-foundation.md) for the first implementation.** Stop once both command names open the same empty workspace. M1 adds selected work. A later milestone will use that evidence for Bearings.
+
+| Question | Read | Status |
+|---|---|---|
+| How do tasks, conversations and sessions relate? | [Glossary](../GLOSSARY.md) | Working definitions |
+| Who owns the links between them? | [Meanwhile owns the work index](adr/0001-own-the-work-index.md) | Accepted |
+| How can the index work offline? | [Architecture](design/2026-12-31-architecture.md) | Proposal |
+| How do we test the first executable? | [M0 · Launch an empty workspace](plans/2026-12-31-m0-foundation.md) | Proposal |
+| How do I recover selected work after a restart? | [M1 · Work index](plans/2026-12-31-m1-work-index.md) | Proposal |
+
 ## How to read these notes
 
 **Dates identify the original discussion.** Each document records when it was last revised. Status describes the design. The [project README](../README.md) describes what is available today.
