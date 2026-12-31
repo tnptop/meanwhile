@@ -6,7 +6,7 @@ You leave for a meeting with several AI agents working on different tasks. When 
 
 Meanwhile is a personal workspace for answering that question across projects and coding tools.
 
-**Status** — You can build the command-line interface (CLI) and open an empty local work index. Session import and Bearings are planned.
+**Status** — The command-line interface (CLI) can list, inspect, archive and restore local work. A fresh index starts empty. Session import and Bearings are planned.
 
 [Explore the vision and design](docs/README.md)
 
@@ -21,7 +21,7 @@ node dist/cli.js --help
 node dist/cli.js list
 ```
 
-The first `list` creates `~/.meanwhile/index.sqlite`. Set `MEANWHILE_HOME` to an absolute directory path to use a separate workspace. The CLI works offline after installation.
+The first `list` creates `~/.meanwhile/index.sqlite`. Opening an M0 index upgrades it to schema version 2. The M0 executable cannot open the upgraded file. Set `MEANWHILE_HOME` to an absolute directory path to use a separate workspace. The CLI works offline after installation.
 
 To try both command names in a temporary directory on macOS or Linux, run the following commands after building.
 
@@ -33,6 +33,19 @@ MEANWHILE_HOME="$demo/work" "$demo/node_modules/.bin/plang" list
 ```
 
 Both commands should show **No tracked work yet.** Run `npm run typecheck` and `npm test` to verify the build and test both installed commands in temporary workspaces.
+
+## Try a populated index
+
+**Use the synthetic example in the checkout.** The example creates its own temporary workspace and prints its path. The installed package excludes test data. Run the following commands in the repository root after building.
+
+```sh
+example="$(node test/example.mjs)"
+MEANWHILE_HOME="$example" node dist/cli.js list
+MEANWHILE_HOME="$example" node dist/cli.js show t1
+MEANWHILE_HOME="$example" node dist/cli.js show c2
+```
+
+The example has two conversations under task `t1` and one unassigned conversation. Try `archive t1` with the same workspace. The unassigned conversation stays visible. Use `list --archived` to find the task and `restore t1` to bring it back. Archiving leaves all session links intact.
 
 ## Bearings · ตั้งหลัก
 
