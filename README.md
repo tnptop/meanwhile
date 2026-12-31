@@ -8,6 +8,8 @@ Meanwhile is a personal workspace for answering that question across projects an
 
 **Status** — Design phase. The examples below describe the planned experience. There’s no release to install yet.
 
+[Explore the vision and design](docs/README.md)
+
 ## Bearings · ตั้งหลัก
 
 Ask *“What changed while I was away?”* The first feature, **Bearings**, will give you a read-only briefing. You can follow any item back to the conversation or evidence behind it.
