@@ -26,7 +26,7 @@ test('upgrading M0 and opening a fresh index yield the same read-only schema', (
   const schema = 'SELECT name, sql FROM sqlite_schema ORDER BY name';
   assert.deepEqual(upgraded.prepare(schema).all(), created.prepare(schema).all());
   for (const db of [upgraded, created]) {
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
     assert.equal(db.prepare('PRAGMA application_id').get().application_id, 0x4d57484c);
     assert.throws(() => db.exec("INSERT INTO projects (name) VALUES ('Test')"), /readonly/i);
   }
@@ -77,4 +77,34 @@ test('a conversation cannot reference another project’s task, even in a batch'
   }), /foreign key/i);
   assert.equal(db.isTransaction, false);
   assert.equal(db.prepare('SELECT count(*) AS n FROM conversations').get().n, 0);
+});
+
+test('preview never upgrades a workspace on disk and M1a links survive migration', () => {
+  using tmp = workspace();
+  const path = createM0(tmp.path);
+  {
+    using preview = openStore(tmp.path, 'preview');
+    assert.equal(preview.prepare('PRAGMA user_version').get().user_version, 3);
+  }
+  {
+    using db = new DatabaseSync(path);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
+    db.exec(`
+      CREATE TABLE sessions (source TEXT, session_id TEXT, conversation_id INTEGER,
+        location TEXT, title TEXT, activity_at TEXT, checked_at TEXT);
+      INSERT INTO sessions VALUES ('alpha', 'start', 1, 'fixture', NULL, NULL, 'earlier');
+      PRAGMA user_version = 2;
+    `);
+  }
+  const before = readFileSync(path);
+  {
+    using preview = openStore(tmp.path, 'preview');
+    assert.equal(preview.prepare('SELECT linked_location FROM sessions').get().linked_location, null);
+  }
+  assert.deepEqual(readFileSync(path), before);
+  using upgraded = openStore(tmp.path);
+  const row = upgraded.prepare('SELECT * FROM sessions').get();
+  assert.equal(row.session_id, 'start');
+  assert.equal(row.anchor_path, null);
+  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 3);
 });

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 const applicationId = 0x4d57484c; // MWHL
-const schemaVersion = 2;
+const schemaVersion = 3;
 
 const schema = `
   CREATE TABLE projects (
@@ -39,6 +39,12 @@ const schema = `
     PRIMARY KEY (source, session_id)
   ) STRICT;
 
+  PRAGMA user_version = 2;
+`;
+
+const evidence = `
+  ALTER TABLE sessions ADD COLUMN linked_location TEXT;
+  ALTER TABLE sessions ADD COLUMN anchor_path TEXT;
   PRAGMA user_version = ${schemaVersion};
 `;
 
@@ -54,12 +60,12 @@ export function transaction<T>(db: DatabaseSync, change: () => T): T {
   }
 }
 
-function createStore(path: string): void {
-  // Build a complete index in memory. Exclusive creation protects an existing file.
-  using db = new DatabaseSync(":memory:");
+function emptyStore(): DatabaseSync {
+  const db = new DatabaseSync(":memory:");
   db.exec(`PRAGMA application_id = ${applicationId}`);
   db.exec(schema);
-  writeFileSync(path, db.serialize(), { flag: "wx", mode: 0o600 });
+  db.exec(evidence);
+  return db;
 }
 
 class UnsupportedSchema extends Error {}
@@ -72,32 +78,47 @@ function checkStore(db: DatabaseSync, path: string): number {
     throw new Error("Invalid work index.");
   }
   const version = db.prepare("PRAGMA user_version").get()?.user_version;
-  if (version === 1 || version === schemaVersion) return version;
+  if (version === 1 || version === 2 || version === schemaVersion) return version;
   const reason = typeof version === "number" && version > schemaVersion
     ? "uses a newer schema. Update Meanwhile to read it."
     : "has an unsupported schema. Check the workspace directory.";
   throw new UnsupportedSchema(`The index at ${path} ${reason}`);
 }
 
-export function openStore(directory: string, writable = false): DatabaseSync {
+function migrate(db: DatabaseSync, version: number) {
+  if (version === 1) db.exec(schema);
+  if (version < 3) db.exec(evidence);
+}
+
+export function openStore(directory: string, writable: boolean | "preview" = false): DatabaseSync {
   const path = join(directory, "index.sqlite");
   let db: DatabaseSync | undefined;
   try {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
     const existing = lstatSync(path, { throwIfNoEntry: false });
     if (!existing) {
-      createStore(path);
+      if (writable === "preview") return emptyStore();
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      using fresh = emptyStore();
+      writeFileSync(path, fresh.serialize(), { flag: "wx", mode: 0o600 });
     } else if (!existing.isFile()) {
       throw new Error("Expected a regular file.");
     }
 
-    db = new DatabaseSync(path, { readOnly: !writable, timeout: 3000 });
-    if (checkStore(db, path) === 1) {
+    db = new DatabaseSync(path, { readOnly: writable !== true, timeout: 3000 });
+    const version = checkStore(db, path);
+    if (version < schemaVersion && writable === "preview") {
+      // A cancelled preview must leave an older workspace untouched.
+      const snapshot = db.serialize();
+      db.close();
+      db = new DatabaseSync(":memory:");
+      db.deserialize(snapshot);
+      migrate(db, version);
+    } else if (version < schemaVersion) {
       // Keep the caller's connection read-only when a list triggers an upgrade.
       using writer = new DatabaseSync(path, { timeout: 3000 });
       transaction(writer, () => {
         // Another process may have migrated the file while we waited for the lock.
-        if (checkStore(writer, path) === 1) writer.exec(schema);
+        migrate(writer, checkStore(writer, path));
       });
     }
     return db;

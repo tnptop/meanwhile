@@ -6,7 +6,7 @@ You leave for a meeting with several AI agents working on different tasks. When 
 
 Meanwhile is a personal workspace for answering that question across projects and coding tools.
 
-**Status** — The command-line interface (CLI) can list, inspect, archive and restore local work. A fresh index starts empty. Session import and Bearings are planned.
+**Status** — The command-line interface (CLI) can import selected Claude Code and OpenCode sessions, organize conversations and read their original exchanges. Activity checks and Bearings are planned.
 
 [Explore the vision and design](docs/README.md)
 
@@ -21,7 +21,7 @@ node dist/cli.js --help
 node dist/cli.js list
 ```
 
-The first `list` creates `~/.meanwhile/index.sqlite`. Opening an M0 index upgrades it to schema version 2. The M0 executable cannot open the upgraded file. Set `MEANWHILE_HOME` to an absolute directory path to use a separate workspace. The CLI works offline after installation.
+The first `list` creates `~/.meanwhile/index.sqlite`. Opening an older index upgrades it to **schema version 3**. Earlier executables cannot read the upgraded file. Set `MEANWHILE_HOME` to an absolute directory path to use a separate workspace. The CLI works offline after installation.
 
 To try both command names in a temporary directory on macOS or Linux, run the following commands after building.
 
@@ -34,7 +34,42 @@ MEANWHILE_HOME="$demo/work" "$demo/node_modules/.bin/plang" list
 
 Both commands should show **No tracked work yet.** Run `npm run typecheck` and `npm test` to verify the build and test both installed commands in temporary workspaces.
 
-## Try a populated index
+## Import selected work
+
+**Run `node dist/cli.js import` from the checkout.** If you installed the package, use `meanwhile import` or `plang import`. Press Enter for the first option at each choice. Type `q` to cancel.
+
+1. **Choose sources.** Select `both` to check OpenCode for explicit links to Claude transcripts. A linked transcript appears under its OpenCode session. Selecting a single source limits discovery to that source.
+2. **Find work.** Choose `sessions` or `anchors`. An anchor proposes a group from an existing task note and lane log. Use `/text` to filter, `/` to clear the filter and `n` or `p` for another page.
+3. **Choose session numbers**, such as `1,3`. Individual sessions start separate conversations by default. Sessions selected from one anchor start together. Enter a conversation identifier such as `c2` to attach a continuation.
+4. **Choose a destination.** For new work, enter a project name or an existing identifier such as `p1`. Enter a task name and objective, choose an existing task such as `t1`, or leave the task blank. A selection shares one project and task assignment.
+5. **Review the preview.** Type `yes` to save ordinary links. Moving a session to a different conversation requires `move`. Replacing a standalone Claude link with its OpenCode session requires `replace`. Press Enter to cancel.
+
+Run import again for new sessions. A refresh preserves the confirmed objective. Meanwhile keeps references and selected metadata in the local index. It reads messages from the original files on demand. It never launches a model or edits the source records.
+
+### Inspect a conversation
+
+Use `node dist/cli.js list` to find the identifiers in your workspace. These examples use the first conversation.
+
+| Command after `node dist/cli.js` | Result |
+|---|---|
+| `show c1` | Latest exchange from each session and any available anchor checkpoint |
+| `show c1 --all` | Earlier user and assistant messages in those sessions |
+| `show c1 --linked` | The linked Claude transcript for an OpenCode session. Add `--all` for earlier messages. |
+
+If the source disappears, the confirmed links remain visible. A missing note, unreadable transcript or incomplete record produces a warning. The source path identifies a local profile or store. Keep paths stable between imports.
+
+### Local sources
+
+Set an absolute path to override a default. The anchor reader uses explicit session identifiers and transcript paths from the log. When a link is missing or ambiguous, select the session directly.
+
+| Source | Default | Override |
+|---|---|---|
+| Claude Code profile | `~/.claude` | `CLAUDE_CONFIG_DIR` |
+| OpenCode database | `$XDG_DATA_HOME/opencode/opencode.db` or `~/.local/share/opencode/opencode.db` | `MEANWHILE_OPENCODE_DB` |
+| Task notes | `task-anchors/` inside the Claude profile | `MEANWHILE_ANCHORS` |
+| Lane logs | `lanes/` inside the Claude profile | `LANES_ROOT` |
+
+## Try a populated index without real sessions
 
 **Use the synthetic example in the checkout.** The example creates its own temporary workspace and prints its path. The installed package excludes test data. Run the following commands in the repository root after building.
 

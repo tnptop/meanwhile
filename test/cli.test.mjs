@@ -54,7 +54,7 @@ test('both executable names share the default workspace across directories', () 
   expectEmpty(run('meanwhile'));
   {
     using db = new DatabaseSync(file);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
     db.exec("CREATE TABLE sentinel (value TEXT); INSERT INTO sentinel VALUES ('keep')");
   }
   const before = readFileSync(file);
@@ -80,7 +80,7 @@ test('help and invalid commands never open storage', () => {
   assert.equal(help.status, 0);
   assert.match(help.stdout, /list/);
   for (const args of [['unknown'], ['list', 'extra'], ['show'], ['archive', 'c1'],
-    ['show', 't0'], ['show', 't1.5'], ['restore', 't1', 't2'], ['import']]) {
+    ['show', 't0'], ['show', 't1.5'], ['restore', 't1', 't2'], ['import', '--invalid']]) {
     const bad = run('plang', args);
     assert.equal(bad.status, 2);
     assert.match(bad.stderr, /usage|--help/i);
@@ -112,7 +112,7 @@ for (const kind of ['empty', 'corrupt', 'unrelated', 'newer']) {
     } else {
       if (kind === 'newer') expectEmpty(run('meanwhile'));
       using db = new DatabaseSync(file);
-      db.exec(kind === 'newer' ? 'PRAGMA user_version = 3' : 'CREATE TABLE unrelated (id INTEGER)');
+      db.exec(kind === 'newer' ? 'PRAGMA user_version = 4' : 'CREATE TABLE unrelated (id INTEGER)');
     }
     const before = readFileSync(file);
     const result = run('plang', [], {}, temp.path);

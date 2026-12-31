@@ -2,25 +2,21 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { openStore, transaction } from "./store.js";
 import { workspace } from "./work-index.js";
-
-type Session = {
-  source: string;
-  sessionId: string;
-  location: string;
-  title?: string;
-  activityAt?: string;
-};
+import type { Candidate } from "./sources.js";
 
 // One confirmation can group multiple discussions under one task or leave them
 // all unassigned. Numbers refer to existing records. Names never serve as keys.
 export type Selection = {
   project: number | string;
   task: number | { title: string; objective: string } | null;
-  conversations: { conversation: number | string; sessions: Session[] }[];
+  conversations: { conversation: number | string; sessions: Candidate[] }[];
+  reassign?: boolean;
 };
 
 function resolve(db: DatabaseSync, selection: Selection) {
   const lookup = db.prepare("SELECT conversation_id FROM sessions WHERE source = ? AND session_id = ?");
+  const standalone = db.prepare("SELECT conversation_id FROM sessions WHERE location = ? AND source LIKE 'claude:%'");
+  const managed = db.prepare("SELECT conversation_id FROM sessions WHERE linked_location = ?");
   const owner = db.prepare("SELECT project_id, task_id FROM conversations WHERE id = ?");
   const seen = new Set<string>();
   let { project, task } = selection;
@@ -45,14 +41,26 @@ function resolve(db: DatabaseSync, selection: Selection) {
       if (seen.has(key)) throw new Error("Select each session only once.");
       seen.add(key);
 
-      const linked = lookup.get(source, sessionId)?.conversation_id as number | undefined;
-      if (linked !== undefined) {
+      if (source.startsWith("claude:") && managed.get(location)) {
+        throw new Error("OpenCode already owns this transcript. Select its OpenCode session.");
+      }
+      const original = lookup.get(source, sessionId)?.conversation_id as number | undefined;
+      const previous = session.linkedLocation
+        ? standalone.get(session.linkedLocation)?.conversation_id as number | undefined : undefined;
+      if (previous !== undefined && original !== undefined && previous !== original && !selection.reassign) {
+        throw new Error(`Conflicting links in c${previous} and c${original}. No changes saved.`);
+      }
+      const linked = original ?? previous;
+      if (linked !== undefined && !selection.reassign) {
         if (typeof conversation === "number" && conversation !== linked) {
           throw new Error(`Session already belongs to c${linked}. Review the grouping.`);
         }
         conversation = linked;
       }
-      return { ...session, linked };
+      if (selection.reassign && typeof conversation !== "number") {
+        throw new Error("Choose an existing conversation to reassign a session.");
+      }
+      return { ...session, linked, previous };
     });
 
     // Reuse the confirmed destination on a retry, even if a source's title changed.
@@ -94,11 +102,15 @@ function save(db: DatabaseSync, plan: Preview, checkedAt: string) {
 
   const add = db.prepare("INSERT INTO conversations (project_id, task_id, title) VALUES (?, ?, ?)");
   const record = db.prepare(`
-    INSERT INTO sessions (conversation_id, source, session_id, location, title, activity_at, checked_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO sessions (conversation_id, source, session_id, location, title, activity_at, checked_at,
+                          linked_location, anchor_path)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(source, session_id) DO UPDATE SET location = excluded.location,
+      conversation_id = excluded.conversation_id,
       title = COALESCE(excluded.title, sessions.title),
       activity_at = COALESCE(excluded.activity_at, sessions.activity_at),
+      linked_location = COALESCE(excluded.linked_location, sessions.linked_location),
+      anchor_path = COALESCE(excluded.anchor_path, sessions.anchor_path),
       checked_at = excluded.checked_at
     WHERE excluded.checked_at >= sessions.checked_at`);
 
@@ -106,7 +118,14 @@ function save(db: DatabaseSync, plan: Preview, checkedAt: string) {
     const id = typeof conversation === "number" ? conversation
       : Number(add.run(projectId, taskId, conversation).lastInsertRowid);
     for (const s of sessions) {
-      record.run(id, s.source, s.sessionId, s.location, s.title ?? null, s.activityAt ?? null, checkedAt);
+      if (s.previous !== undefined) {
+        // The confirmed OpenCode link replaces only the index reference.
+        db.prepare("DELETE FROM sessions WHERE conversation_id = ? AND location = ? AND source LIKE 'claude:%'")
+          .run(s.previous, s.linkedLocation!);
+      }
+      const result = record.run(id, s.source, s.sessionId, s.location, s.title ?? null, s.activityAt ?? null,
+        checkedAt, s.linkedLocation ?? null, s.anchorPath ?? null);
+      if (!result.changes) throw new Error("A newer observation exists. Review the selection again.");
     }
     return id;
   });
@@ -117,15 +136,21 @@ function save(db: DatabaseSync, plan: Preview, checkedAt: string) {
 // links under the write lock so a concurrent import cannot change the decision.
 export function previewImport(directory: string, selection: Selection) {
   const input = structuredClone(selection);
-  using db = openStore(workspace(directory));
+  using db = openStore(workspace(directory), "preview");
   const plan = resolve(db, input);
+  const moving = plan.conversations.some(group =>
+    group.sessions.some(s => s.linked !== undefined && s.linked !== group.conversation));
+  const replacing = plan.conversations.some(group => group.sessions.some(s => s.previous !== undefined));
+  const action = moving ? "move" : replacing ? "replace" : "yes";
   const checkedAt = new Date().toISOString();
   let pending = true;
   return {
     plan: structuredClone(plan),
+    action,
     cancel() { pending = false; },
-    confirm() {
+    confirm(answer = "yes") {
       if (!pending) throw new Error("This preview is no longer active.");
+      if (answer !== action) throw new Error(`Type ${action} to confirm this selection.`);
       pending = false;
       using writer = openStore(directory, true);
       return transaction(writer, () => {
