@@ -7,6 +7,11 @@
 # Private workspace data and local session exports
 /.meanwhile/
 /SessionReview/
+/implementation-notes.md
+
+# Node.js dependencies and compiled output
+/node_modules/
+/dist/
 
 # Local logs and editor files
 *.log
