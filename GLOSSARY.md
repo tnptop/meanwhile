@@ -1,0 +1,37 @@
+# Meanwhile · พลาง
+
+Meanwhile helps you find the work you chose to track and return to the discussion behind it.
+
+## Work
+
+**Project** — A group of related **tasks** and resources.
+
+**Task** — Work toward one outcome you can accept, pause or abandon independently. Assessing a change and shipping it can be separate tasks.
+
+**Brief** — The agreed purpose, scope, constraints and acceptance criteria of a **task**. Its objective answers “What are we trying to achieve?”
+
+**Checkpoint** — A record of where work stopped, what remains open and what to consider next.
+
+**Work index** — The collection of **projects**, **tasks** and **conversations** you choose to track, including work you have archived.
+
+## Conversations
+
+**Conversation** — A discussion you can continue across one or more **sessions**. A **task** can have several conversations.
+
+**Harness** — The application that runs an agent and records its **sessions**.
+
+**Session** — One history identified by a **harness**. A new session can continue an existing **conversation**.
+
+**Evidence** — An inspectable source for a claim, such as an original exchange, a test result or a current observation.
+
+## Roles
+
+**Partner** — Your point of contact across **projects**. It helps you decide what needs attention.
+
+**Task agent** — The agent responsible for progress and verification against a **brief**.
+
+**Worker** — An agent that carries out a bounded assignment for a **task agent**.
+
+## Returning to work
+
+**Bearings · ตั้งหลัก** — A read-only briefing about what changed, what needs your judgment and what can continue. It draws on the **work index** and the available **evidence**.
