@@ -8,17 +8,38 @@ import type { Candidate } from "./sources.js";
 // all unassigned. Numbers refer to existing records. Names never serve as keys.
 export type Selection = {
   project: number | string;
+  // Only for sharing a newly created project within this batch.
+  newProjectKey?: string;
   task: number | { title: string; objective: string } | null;
   conversations: { conversation: number | string; sessions: Candidate[] }[];
   reassign?: boolean;
 };
 
-function resolve(db: DatabaseSync, selection: Selection) {
-  const lookup = db.prepare("SELECT conversation_id FROM sessions WHERE source = ? AND session_id = ?");
-  const standalone = db.prepare("SELECT conversation_id FROM sessions WHERE location = ? AND source LIKE 'claude:%'");
-  const managed = db.prepare("SELECT conversation_id FROM sessions WHERE linked_location = ?");
-  const owner = db.prepare("SELECT project_id, task_id FROM conversations WHERE id = ?");
+function resolveBatch(db: DatabaseSync, selections: Selection[]) {
+  if (!selections.length) throw new Error("Select at least one group.");
+  // Two groups can refer to the same session or transcript, even across projects.
   const seen = new Set<string>();
+  const transcripts = new Set<string>();
+  const plans = selections.map(selection => resolve(db, selection, seen, transcripts));
+  const assigning = new Set<number>();
+  for (const plan of plans) {
+    for (const { conversation, assignTask } of plan.conversations) {
+      if (!assignTask || typeof conversation !== "number") continue;
+      if (assigning.has(conversation)) {
+        throw new Error(`Several groups propose a task for c${conversation}. Import one group first.`);
+      }
+      assigning.add(conversation);
+    }
+  }
+  return plans;
+}
+
+function resolve(db: DatabaseSync, selection: Selection, seen: Set<string>, transcripts: Set<string>) {
+  const lookup = db.prepare("SELECT conversation_id, linked_location FROM sessions WHERE source = ? AND session_id = ?");
+  const standalone = db.prepare("SELECT conversation_id FROM sessions WHERE location = ? AND source LIKE 'claude:%'");
+  const managed = db.prepare(`SELECT conversation_id FROM sessions
+    WHERE linked_location = ? AND (source <> ? OR session_id <> ?)`);
+  const owner = db.prepare("SELECT project_id, task_id FROM conversations WHERE id = ?");
   let { project, task } = selection;
   if (typeof project === "string" && !project.trim()) throw new Error("Enter a project name.");
   if (task !== null && typeof task === "object" && (!task.title.trim() || !task.objective.trim())) {
@@ -28,6 +49,7 @@ function resolve(db: DatabaseSync, selection: Selection) {
 
   const conversations = selection.conversations.map(group => {
     let { conversation } = group;
+    let assignTask = false;
     if (typeof conversation === "string" && !conversation.trim()) {
       throw new Error("Enter a conversation title.");
     }
@@ -41,10 +63,21 @@ function resolve(db: DatabaseSync, selection: Selection) {
       if (seen.has(key)) throw new Error("Select each session only once.");
       seen.add(key);
 
-      if (source.startsWith("claude:") && managed.get(location)) {
-        throw new Error("OpenCode already owns this transcript. Select its OpenCode session.");
+      const standaloneClaude = source.startsWith("claude:");
+      const transcript = standaloneClaude ? location : session.linkedLocation;
+      if (transcript) {
+        if (transcripts.has(transcript)) throw new Error("Two selections reference the same Claude transcript.");
+        transcripts.add(transcript);
+        const owner = managed.get(transcript, source, sessionId);
+        if (owner) {
+          if (standaloneClaude) throw new Error("OpenCode already owns this transcript. Select its OpenCode session.");
+          throw new Error(`Claude transcript already linked to another OpenCode session in c${owner.conversation_id}. No changes saved.`);
+        }
       }
-      const original = lookup.get(source, sessionId)?.conversation_id as number | undefined;
+      const current = lookup.get(source, sessionId);
+      const original = current?.conversation_id as number | undefined;
+      const savedLocation = current?.linked_location as string | null | undefined;
+      const changesTranscript = !!(savedLocation && session.linkedLocation && savedLocation !== session.linkedLocation);
       const previous = session.linkedLocation
         ? standalone.get(session.linkedLocation)?.conversation_id as number | undefined : undefined;
       if (previous !== undefined && original !== undefined && previous !== original && !selection.reassign) {
@@ -60,7 +93,7 @@ function resolve(db: DatabaseSync, selection: Selection) {
       if (selection.reassign && typeof conversation !== "number") {
         throw new Error("Choose an existing conversation to reassign a session.");
       }
-      return { ...session, linked, previous };
+      return { ...session, linked, previous, savedLocation, changesTranscript };
     });
 
     // Reuse the confirmed destination on a retry, even if a source's title changed.
@@ -70,13 +103,18 @@ function resolve(db: DatabaseSync, selection: Selection) {
       if (typeof project === "number" && project !== row.project_id) {
         throw new Error(`Conversation c${conversation} belongs to another project.`);
       }
-      if (typeof task === "number" ? task !== row.task_id : (task === null) !== (row.task_id === null)) {
-        throw new Error(`Conversation c${conversation} has a different task assignment.`);
-      }
       project = row.project_id as number;
-      task = row.task_id as number | null;
+      if (row.task_id === null) {
+        assignTask = task !== null;
+      } else {
+        if (task === null || (typeof task === "number" && task !== row.task_id)) {
+          throw new Error(`Conversation c${conversation} has a different task assignment.`);
+        }
+        // A fresh suggestion cannot replace a confirmed assignment.
+        task = row.task_id as number;
+      }
     }
-    return { conversation, sessions };
+    return { conversation, sessions, assignTask };
   });
 
   if (typeof project === "number" && !db.prepare("SELECT 1 FROM projects WHERE id = ?").get(project)) {
@@ -86,7 +124,7 @@ function resolve(db: DatabaseSync, selection: Selection) {
       !db.prepare("SELECT 1 FROM tasks WHERE project_id = ? AND id = ?").get(project, task))) {
     throw new Error(`Task t${task} does not belong to the selected project.`);
   }
-  return { project, task, conversations };
+  return { project, newProjectKey: selection.newProjectKey, task, conversations };
 }
 
 type Preview = ReturnType<typeof resolve>;
@@ -114,9 +152,13 @@ function save(db: DatabaseSync, plan: Preview, checkedAt: string) {
       checked_at = excluded.checked_at
     WHERE excluded.checked_at >= sessions.checked_at`);
 
-  const conversationIds = plan.conversations.map(({ conversation, sessions }) => {
+  const conversationIds = plan.conversations.map(({ conversation, sessions, assignTask }) => {
     const id = typeof conversation === "number" ? conversation
       : Number(add.run(projectId, taskId, conversation).lastInsertRowid);
+    if (assignTask) {
+      const result = db.prepare("UPDATE conversations SET task_id = ? WHERE id = ? AND task_id IS NULL").run(taskId, id);
+      if (!result.changes) throw new Error("Task assignment changed. Review the selection again.");
+    }
     for (const s of sessions) {
       if (s.previous !== undefined) {
         // The confirmed OpenCode link replaces only the index reference.
@@ -134,31 +176,55 @@ function save(db: DatabaseSync, plan: Preview, checkedAt: string) {
 
 // Release the read connection before a person reviews the preview. Recheck the
 // links under the write lock so a concurrent import cannot change the decision.
-export function previewImport(directory: string, selection: Selection) {
-  const input = structuredClone(selection);
+export function previewBatch(directory: string, selections: Selection[]) {
+  const input = structuredClone(selections);
   using db = openStore(workspace(directory), "preview");
-  const plan = resolve(db, input);
-  const moving = plan.conversations.some(group =>
-    group.sessions.some(s => s.linked !== undefined && s.linked !== group.conversation));
-  const replacing = plan.conversations.some(group => group.sessions.some(s => s.previous !== undefined));
-  const action = moving ? "move" : replacing ? "replace" : "yes";
+  const plans = resolveBatch(db, input);
+  const conversations = plans.flatMap(plan => plan.conversations);
+  const moving = conversations.some(group =>
+    group.sessions.some(s => (s.linked !== undefined && s.linked !== group.conversation) ||
+      (s.previous !== undefined && s.previous !== group.conversation)));
+  const replacing = conversations.some(group => group.sessions.some(s => s.previous !== undefined || s.changesTranscript));
+  const actions: string[] = [];
+  if (moving) actions.push("move");
+  if (replacing) actions.push("replace");
+  if (!actions.length) actions.push("yes");
   const checkedAt = new Date().toISOString();
   let pending = true;
   return {
-    plan: structuredClone(plan),
-    action,
+    plans: structuredClone(plans),
+    actions: [...actions],
     cancel() { pending = false; },
-    confirm(answer = "yes") {
+    confirm(answer = "yes", ...rest: string[]) {
       if (!pending) throw new Error("This preview is no longer active.");
-      if (answer !== action) throw new Error(`Type ${action} to confirm this selection.`);
+      if (!isDeepStrictEqual([answer, ...rest], actions)) {
+        throw new Error(`Type ${actions.join(" then ")} to confirm this selection.`);
+      }
       pending = false;
       using writer = openStore(directory, true);
       return transaction(writer, () => {
-        if (!isDeepStrictEqual(resolve(writer, input), plan)) {
+        if (!isDeepStrictEqual(resolveBatch(writer, input), plans)) {
           throw new Error("Session links changed. Review the selection again.");
         }
-        return save(writer, plan, checkedAt);
+        const projects = new Map<string, number>();
+        return plans.map(plan => {
+          const key = typeof plan.project === "string" ? plan.newProjectKey : undefined;
+          const project = key ? projects.get(key) ?? plan.project : plan.project;
+          const result = save(writer, { ...plan, project }, checkedAt);
+          if (key) projects.set(key, result.projectId);
+          return result;
+        });
       });
     },
+  };
+}
+
+export function previewImport(directory: string, selection: Selection) {
+  const batch = previewBatch(directory, [selection]);
+  return {
+    plan: batch.plans[0],
+    actions: batch.actions,
+    cancel: batch.cancel,
+    confirm: (...answers: string[]) => batch.confirm(...answers)[0],
   };
 }

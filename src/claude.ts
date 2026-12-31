@@ -1,18 +1,57 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { Candidate, History } from "./sources.js";
 
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const sampleSize = 32 * 1024;
 
+// Optional local hook output. Never treat a missing cache as a missing session.
+function savedTitle(folder: string | undefined, id: string) {
+  if (!folder || !/^[\w-]+$/.test(id)) return;
+  try {
+    const fd = openSync(join(folder, id), readFlags);
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.size > 1024) return;
+      const buffer = Buffer.alloc(stat.size);
+      const bytes = readSync(fd, buffer);
+      return buffer.toString("utf8", 0, bytes).split("\n")[0].trim();
+    } finally {
+      closeSync(fd);
+    }
+  } catch { return; }
+}
+
+// Inspect the start in order. Never infer the launch directory from the tail.
+// Large attachments can push the first working directory past the title sample.
+function startingDirectory(fd: number, size: number, sessionId: string, head: Buffer) {
+  const limit = Math.min(size, 1024 * 1024);
+  const prefix = Buffer.allocUnsafe(limit);
+  head.copy(prefix);
+  let offset = head.length;
+  while (offset < limit) {
+    const count = readSync(fd, prefix, offset, limit - offset, offset);
+    if (!count) break;
+    offset += count;
+  }
+  for (const line of prefix.toString("utf8", 0, offset).split("\n")) {
+    if (!line.includes('"cwd"')) continue;
+    let record;
+    try { record = JSON.parse(line); } catch { continue; }
+    if (record?.sessionId && record.sessionId !== sessionId) continue;
+    if (typeof record?.cwd === "string" && isAbsolute(record.cwd)) return record.cwd;
+  }
+}
+
 // Only inspect bounded metadata near the edges. A prompt is never a fallback title.
-function candidate(source: string, sessionId: string, location: string): Candidate {
+function candidate(source: string, sessionId: string, location: string, titles?: string): Candidate {
   const fd = openSync(location, readFlags);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new Error("Invalid transcript.");
     const buffer = Buffer.allocUnsafe(sampleSize);
+    let directory: string | undefined;
     let custom: string | undefined;
     let generated: string | undefined;
     for (const start of stat.size <= sampleSize ? [0] : [0, stat.size - sampleSize]) {
@@ -20,19 +59,23 @@ function candidate(source: string, sessionId: string, location: string): Candida
       const lines = buffer.toString("utf8", 0, size).split("\n");
       if (start) lines.shift(); // A tail sample may start in the middle of a record.
       for (const line of lines) {
-        if (!line.includes('"customTitle"') && !line.includes('"aiTitle"')) continue;
+        if ((start || directory || !line.includes('"cwd"')) && !line.includes('"customTitle"') && !line.includes('"aiTitle"')) continue;
         let record;
         try { record = JSON.parse(line); } catch { continue; }
         if (record?.sessionId && record.sessionId !== sessionId) continue;
+        if (!start && !directory && typeof record?.cwd === "string" && isAbsolute(record.cwd)) directory = record.cwd;
         if (record?.type === "custom-title" && typeof record.customTitle === "string") {
           custom = record.customTitle.trim();
         } else if (record?.type === "ai-title" && typeof record.aiTitle === "string") {
           generated = record.aiTitle.trim();
         }
       }
+      if (!start && !directory && stat.size > size) {
+        directory = startingDirectory(fd, stat.size, sessionId, buffer.subarray(0, size));
+      }
     }
-    const title = custom || generated;
-    return { source, sessionId, location, activityAt: stat.mtime.toISOString(), ...(title && { title }) };
+    const title = custom || savedTitle(titles, sessionId) || generated;
+    return { source, sessionId, location, directory, activityAt: stat.mtime.toISOString(), ...(title && { title }) };
   } finally {
     closeSync(fd);
   }
@@ -42,6 +85,11 @@ export function discoverClaude(profile: string, source: string) {
   const root = join(profile, "projects");
   const warnings: string[] = [];
   const sessions = new Map<string, Candidate | null>();
+  let titles: string | undefined;
+  try {
+    const folder = join(profile, "session-titles");
+    if (lstatSync(folder).isDirectory()) titles = folder;
+  } catch { /* Hook is optional. */ }
   let skipped = 0;
   try {
     if (!lstatSync(root).isDirectory()) throw new Error("Invalid projects directory.");
@@ -58,7 +106,7 @@ export function discoverClaude(profile: string, source: string) {
             sessions.set(id, null);
             continue;
           }
-          try { sessions.set(id, candidate(source, id, join(folder, file.name))); }
+          try { sessions.set(id, candidate(source, id, join(folder, file.name), titles)); }
           catch { skipped++; }
         }
       } catch { skipped++; }

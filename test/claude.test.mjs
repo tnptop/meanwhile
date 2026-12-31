@@ -98,3 +98,16 @@ test('missing profiles and non-files produce clear diagnostics', async () => {
     assert.match(history.warnings.join(' '), /unavailable/);
   }
 });
+
+test('read the first recorded directory even when it falls between title samples', () => {
+  using tmp = profile();
+  const padding = { type: 'attachment', data: 'x'.repeat(48 * 1024) };
+  transcript(tmp.path, 'start', padding,
+    { type: 'user', sessionId: 'different', cwd: '/unrelated' },
+    { type: 'user', cwd: '/work/initial', message: { content: 'not a title' } },
+    padding, { type: 'assistant', cwd: '/work/later' },
+    { type: 'custom-title', customTitle: 'Order validation' });
+  const [session] = discoverClaude(tmp.path, 'claude:test').sessions;
+  assert.equal(session.directory, '/work/initial');
+  assert.equal(session.title, 'Order validation');
+});

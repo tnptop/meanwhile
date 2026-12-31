@@ -7,6 +7,7 @@ export type Candidate = {
   directory?: string;
   linkedClaudeId?: string;
   linkedLocation?: string;
+  linkedTitle?: string;
   anchorPath?: string;
 };
 

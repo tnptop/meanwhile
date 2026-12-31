@@ -80,7 +80,8 @@ test('help and invalid commands never open storage', () => {
   assert.equal(help.status, 0);
   assert.match(help.stdout, /list/);
   for (const args of [['unknown'], ['list', 'extra'], ['show'], ['archive', 'c1'],
-    ['show', 't0'], ['show', 't1.5'], ['restore', 't1', 't2'], ['import', '--invalid']]) {
+    ['show', 't0'], ['show', 't1.5'], ['restore', 't1', 't2'], ['import', '--invalid'],
+    ['discover', '--all', '--anchors'], ['discover', '--unknown'], ['name-project', 'one']]) {
     const bad = run('plang', args);
     assert.equal(bad.status, 2);
     assert.match(bad.stderr, /usage|--help/i);
@@ -170,4 +171,19 @@ test('missing IDs fail clearly and never change other tasks', () => {
     assert.match(result.stderr, /99/);
   }
   assert.equal(run('plang').stdout, before);
+});
+
+test('installed commands discover notes with no harness or existing workspace', () => {
+  const { dir, home, run } = workspace();
+  const notes = join(home, 'notes', 'platform');
+  mkdirSync(notes, { recursive: true });
+  writeFileSync(join(notes, 'change.md'), 'STATE 2026-12-18 | PARKED | next: Confirm\nReview !12\u001b[31m\n');
+  const env = { MEANWHILE_ANCHORS: join(home, 'notes') };
+  for (const command of ['plang', 'meanwhile']) {
+    const result = run(command, ['discover', '!12'], env, temp.path);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /platform.*Parked.*Review !12.*history unavailable/s);
+    assert.doesNotMatch(result.stdout, /\u001b|\.md|\.claude/);
+  }
+  assert.equal(existsSync(dir), false);
 });

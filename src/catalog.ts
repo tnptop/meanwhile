@@ -22,11 +22,20 @@ export function catalog(scope: "claude" | "opencode" | "both") {
   const mapped = new Set<string>();
   const sessions: Candidate[] = [];
 
+  if (scope === "both") {
+    for (const [id, claims] of Map.groupBy(oc.sessions, session => session.linkedClaudeId)) {
+      if (!id || claims.length < 2) continue;
+      // Keep native sessions selectable without assigning the file arbitrarily.
+      warnings.push(`Multiple OpenCode sessions claim Claude transcript ${id}. Skipped the ambiguous link.`);
+      for (const session of claims) delete session.linkedClaudeId;
+    }
+  }
   for (const session of oc.sessions) {
     const id = session.linkedClaudeId;
     if (id && scope === "both") {
       mapped.add(id);
       session.linkedLocation = files.get(id)?.location;
+      session.linkedTitle = files.get(id)?.title;
     }
     sessions.push(session);
   }

@@ -102,3 +102,53 @@ test('a failed second conversation rolls back the whole selection', () => {
   assert.throws(() => preview.confirm(), /test failure/);
   assert.deepEqual(counts(tmp.path), [0, 0, 0, 0]);
 });
+
+test('one transcript cannot be selected twice in a batch or claimed by a second writer', () => {
+  using tmp = workspace();
+  const file = '/profile/projects/shop/transcript.jsonl';
+  const linked = id => ({ source: 'opencode:db', sessionId: id, location: '/db', linkedLocation: file });
+  const native = { source: 'claude:profile', sessionId: 'transcript', location: file };
+  const select = (...sessions) => previewImport(tmp.path, {
+    project: 'Shop', task: null,
+    conversations: sessions.map(session => ({ conversation: 'Review', sessions: [session] })),
+  });
+  for (const pair of [[linked('a'), linked('b')], [native, linked('a')], [linked('a'), native]]) {
+    assert.throws(() => select(...pair), /same Claude transcript/);
+  }
+  const pending = select(linked('b'));
+  select(linked('a')).confirm();
+  assert.throws(() => pending.confirm(), /already linked/);
+  assert.throws(() => select(linked('b')), /already linked/);
+  assert.throws(() => select(native), /already owns/);
+  select(linked('a')).confirm();
+  assert.deepEqual(counts(tmp.path), [1, 0, 1, 1]);
+});
+
+test('a pending replacement expires when another import changes the saved transcript', () => {
+  using tmp = workspace();
+  const select = linkedLocation => previewImport(tmp.path, {
+    project: 'Shop', task: null,
+    conversations: [{ conversation: 'Review', sessions: [
+      { source: 'opencode:db', sessionId: 'review', location: '/db', linkedLocation },
+    ] }],
+  });
+  select('/first.jsonl').confirm();
+  const pending = select('/second.jsonl');
+  select('/third.jsonl').confirm('replace');
+  assert.throws(() => pending.confirm('replace'), /Review the selection/);
+  assert.equal(showWork(tmp.path, 'c', 1)[0].linkedLocation, '/third.jsonl');
+});
+
+test('another task assignment invalidates an open preview for an unassigned conversation', () => {
+  using tmp = workspace();
+  const selection = unassigned('Shop');
+  const { conversationIds: [id] } = previewImport(tmp.path, selection).confirm();
+  const propose = title => previewImport(tmp.path, {
+    ...selection, task: { title, objective: 'Check orders' },
+  });
+  const pending = propose('First');
+  propose('Second').confirm();
+  assert.throws(() => pending.confirm(), /Review the selection/);
+  assert.equal(showWork(tmp.path, 'c', id)[0].task, 'Second');
+  assert.deepEqual(counts(tmp.path), [1, 1, 1, 1]);
+});

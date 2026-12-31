@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { openStore } from "./store.js";
+import type { Candidate } from "./sources.js";
+import { openStore, transaction } from "./store.js";
 
 export function workspace(directory = join(homedir(), ".meanwhile")): string {
   if (!isAbsolute(directory)) {
@@ -46,8 +47,13 @@ const entries = `
 
 export function listWork(directory: string, includeArchived = false) {
   using db = openStore(directory);
-  const all = db.prepare(`SELECT ${columns} ${entries}
-    ORDER BY p.id, t.id IS NULL, t.id, c.id`).all() as Entry[];
+  // A conversation with mixed or missing anchor references has no single
+  // source for its parked state.
+  const all = db.prepare(`SELECT ${columns},
+      CASE WHEN COUNT(s.anchor_path) = COUNT(*) AND MIN(s.anchor_path) = MAX(s.anchor_path)
+        THEN MIN(s.anchor_path) END AS anchorPath
+    ${entries} LEFT JOIN sessions s ON s.conversation_id = c.id
+    GROUP BY c.id ORDER BY p.id, t.id IS NULL, t.id, c.id`).all() as (Entry & { anchorPath: string | null })[];
   const rows = includeArchived ? all : all.filter(row => !row.archived);
   return { rows, hasHidden: rows.length < all.length };
 }
@@ -84,4 +90,41 @@ export function inventory(directory: string) {
       objective: string | null; archived: number | null; id: number; title: string;
       source: string | null; sessionId: string | null; location: string | null; linkedLocation: string | null;
     }[];
+}
+
+// The native session is authoritative. A matching standalone transcript can
+// supply a fallback destination, but it never hides a conflicting assignment.
+export function sessionLookup(rows: ReturnType<typeof inventory>) {
+  const bySession = new Map(rows.map(r => [JSON.stringify([r.source, r.sessionId]), r]));
+  const byFile = new Map(rows.filter(r => r.source?.startsWith("claude:")).map(r => [r.location, r]));
+  return (s: Candidate) => {
+    const native = bySession.get(JSON.stringify([s.source, s.sessionId]));
+    const standalone = s.linkedLocation ? byFile.get(s.linkedLocation) : undefined;
+    return { current: native ?? standalone, standalone };
+  };
+}
+
+// Discovery labels are optional preferences. They never rename an imported project.
+// Only an explicit naming command adds the table to an existing version 3 index.
+export function projectNames(directory: string, profile: string) {
+  using db = openStore(directory, "preview");
+  const names = new Map<string, string>();
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='discovery_names'").get()) {
+    for (const row of db.prepare("SELECT repository, name FROM discovery_names WHERE profile = ?").iterate(profile)) {
+      names.set(String(row.repository), String(row.name));
+    }
+  }
+  return names;
+}
+
+export function setProjectName(directory: string, profile: string, repository: string, name: string) {
+  using db = openStore(directory, true);
+  transaction(db, () => {
+    db.exec(`CREATE TABLE IF NOT EXISTS discovery_names (
+      profile TEXT NOT NULL, repository TEXT NOT NULL, name TEXT NOT NULL,
+      PRIMARY KEY (profile, repository)
+    ) STRICT`);
+    db.prepare(`INSERT INTO discovery_names (profile, repository, name) VALUES (?, ?, ?)
+      ON CONFLICT(profile, repository) DO UPDATE SET name = excluded.name`).run(profile, repository, name);
+  });
 }

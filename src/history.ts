@@ -10,9 +10,10 @@ export function printNotes(rows: Detail[]) {
   for (const path of new Set(rows.map(r => r.anchorPath).filter(p => p !== null))) {
     try {
       const note = readAnchor(path);
-      console.log(label(`Anchor · ${note.date} · ${path}`));
+      console.log(label(`Anchor · ${note.date || "Unknown date"} · ${path}`));
       if (note.objective) console.log(label(`  Note · ${note.objective}`));
-      console.log(label(`  Checkpoint · ${note.next}`));
+      if (note.progress) console.log(label(`  Progress · ${note.progress}`));
+      if (note.next) console.log(label(`  Checkpoint · ${note.next}`));
     } catch {
       console.log(label(`Anchor note unavailable · ${path}`));
     }

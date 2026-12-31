@@ -6,7 +6,7 @@ You leave for a meeting with several AI agents working on different tasks. When 
 
 Meanwhile is a personal workspace for answering that question across projects and coding tools.
 
-**Status** — The command-line interface (CLI) can import selected Claude Code and OpenCode sessions, organize conversations and read their original exchanges. Activity checks and Bearings are planned.
+**Status** — The command-line interface (CLI) can discover work before import, link selected Claude Code and OpenCode sessions, organize conversations and read their original exchanges. Activity checks and Bearings are planned.
 
 [Explore the vision and design](docs/README.md)
 
@@ -17,8 +17,7 @@ Use **Node.js 26.8.1 or later** and npm. The `.node-version` file pins the devel
 ```sh
 npm ci
 npm run build
-node dist/cli.js --help
-node dist/cli.js list
+node dist/cli.js discover
 ```
 
 The first `list` creates `~/.meanwhile/index.sqlite`. Opening an older index upgrades it to **schema version 3**. Earlier executables cannot read the upgraded file. Set `MEANWHILE_HOME` to an absolute directory path to use a separate workspace. The CLI works offline after installation.
@@ -34,21 +33,70 @@ MEANWHILE_HOME="$demo/work" "$demo/node_modules/.bin/plang" list
 
 Both commands should show **No tracked work yet.** Run `npm run typecheck` and `npm test` to verify the build and test both installed commands in temporary workspaces.
 
+## Find work before you import
+
+**Run `node dist/cli.js discover`** from the checkout or `meanwhile discover` after installation. Discovery reads local metadata. It leaves the work index and source files unchanged.
+
+| Command | What you see |
+|---|---|
+| `meanwhile discover` | A short list of projects with current work, parked work and unlinked sessions |
+| `meanwhile discover SHOP-83` | Matches in project names, anchor names, objectives and session titles, including earlier titles in a group |
+| `meanwhile discover SHOP-83 --details` | The checkpoint, repository key and linked sessions for those results |
+| `meanwhile discover --anchors` | All readable notes and session groups from lane logs, including groups with a missing note |
+| `meanwhile discover --all` | All discovery results. Add a search term to narrow the list. |
+
+**Read the totals.** The header counts all matching projects, readable anchor notes and distinct sessions before the preview limit. A search or `--anchors` narrows the totals. Use `--all` to expand the same search. A note split across projects counts once. A lane without a readable note contributes its sessions only.
+
+**Read the groups.** The first view shows up to four projects ordered by the latest note date or session activity. It previews one parked item per project and shows the parked count. Use `discover --anchors` to see the rest. A parked note stays visible after you reuse its terminal.
+
+- **History unavailable** means the note has no confirmed links. **Partial history** means only some links resolved. You can still search the note and import individual sessions.
+- **Unlinked sessions** share a project with the other work in that directory. They stay separate even when they have the same title. Discovery excludes sessions covered by an explicit lane closure. You can still import those sessions individually.
+- **State unknown** means Meanwhile found the group in a lane log but could not establish its status. The group remains available for import. Use `--details` to see any recorded progress and next action.
+- **Coverage** includes Claude Code and OpenCode. Discovery cannot tell which terminal tabs are open or which agents are running. It does not read Codex sessions.
+
+### How Meanwhile finds a project
+
+**The starting directory suggests the project.** Meanwhile uses the OpenCode session directory or the first absolute working directory in the first 1 MiB of a Claude Code transcript. A later directory change leaves that choice intact. For a lane, the first linked session with a known directory supplies the default.
+
+Meanwhile asks Git for the repository root and groups linked worktrees under the main checkout. If Git cannot resolve the directory, Meanwhile keeps the recorded path. When no directory is available, it uses a source key if available. A confirmed project assignment takes precedence on later visits.
+
+### Give a repository a familiar name
+
+Run `meanwhile name-project old-shop-v2 "Store team"`. Both names work in later searches. If two repositories have the same name, use the full key shown by `discover --details`.
+
+This command saves the display name in the local index for this profile. It leaves imported projects and repository files unchanged. Discovery uses the directory name when it can match the source key to a known directory. Otherwise it shows the key or a shortened form.
+
 ## Import selected work
 
-**Run `node dist/cli.js import` from the checkout.** If you installed the package, use `meanwhile import` or `plang import`. Press Enter for the first option at each choice. Type `q` to cancel.
+**Run `node dist/cli.js import` from the checkout.** If you installed the package, use `meanwhile import` or `plang import`. You can search in the same command, for example `meanwhile import SHOP-83`.
 
-1. **Choose sources.** Select `both` to check OpenCode for explicit links to Claude transcripts. A linked transcript appears under its OpenCode session. Selecting a single source limits discovery to that source.
-2. **Find work.** Choose `sessions` or `anchors`. An anchor proposes a group from an existing task note and lane log. Use `/text` to filter, `/` to clear the filter and `n` or `p` for another page.
-3. **Choose session numbers**, such as `1,3`. Individual sessions start separate conversations by default. Sessions selected from one anchor start together. Enter a conversation identifier such as `c2` to attach a continuation.
-4. **Choose a destination.** For new work, enter a project name or an existing identifier such as `p1`. Enter a task name and objective, choose an existing task such as `t1`, or leave the task blank. A selection shares one project and task assignment.
-5. **Review the preview.** Type `yes` to save ordinary links. Moving a session to a different conversation requires `move`. Replacing a standalone Claude link with its OpenCode session requires `replace`. Press Enter to cancel.
+1. **Find the work.** Import opens the same project list as discovery. Type `/text` to search or `/` to clear the search. Use `d` to show or hide details. Press `a` to show all matches or return to the short list. This leaves the selection unchanged.
+2. **Choose the work.** Enter a number for one item. Type `*` to select all matching groups, including parked groups and those beyond the short list. Select unlinked sessions by number. Notes without linked history have no number.
+3. **Review the selection.** Each anchor with a recorded objective proposes a task. Check the task and conversation counts. Type `details` to see objectives, source paths and session identifiers. For one item, type `edit` to select fewer sessions, change the grouping or choose a destination.
+4. **Type `yes` to save.** Press Enter at confirmation or type `q` at any prompt to cancel. Individual sessions and groups without an objective stay unassigned unless you choose a task.
 
-Run import again for new sessions. A refresh preserves the confirmed objective. Meanwhile keeps references and selected metadata in the local index. It reads messages from the original files on demand. It never launches a model or edits the source records.
+**To organize earlier imports**, run the same search and select the groups again. Confirming creates tasks for eligible unassigned conversations and keeps their conversation identifiers. Existing tasks keep their objectives. To use a shared task, select one group, type `edit` and enter its task identifier, such as `t1`. Leave the task prompt blank to keep a conversation unassigned.
+
+**To import a folder**, run `meanwhile import old-shop-v2` and type `*`. The search also matches titles and notes. Check the project names and counts before you confirm. Each new group gets its own conversation. Existing conversations keep their task assignments. If two groups share a session, choose which group keeps it. Meanwhile saves the entire selection together.
+
+**If a project name matches an existing project**, enter its identifier, such as `p1`, or type `new` to create another. If links conflict, choose the destination conversation explicitly. Moving a session requires `move`. Changing a saved transcript or replacing a standalone Claude link requires `replace`. If both apply, confirm each action separately. Cancelling either prompt cancels the whole selection.
+
+| Command | When to use it |
+|---|---|
+| `meanwhile import --anchors` | Browse all notes and groups from lane logs |
+| `meanwhile import --sessions` | Find one session by title or identifier, including closed history |
+| `meanwhile import SHOP-83 --all --details` | Inspect every match before choosing |
+| `meanwhile import --manual` | Choose a source or select a batch across unrelated groups with the original step-by-step picker |
+
+Run import again for new sessions. If several OpenCode sessions claim the same Claude transcript, Meanwhile skips the ambiguous link. A missing or ambiguous mapping preserves a saved transcript. Meanwhile stores references and selected metadata locally. It reads messages from the source files on demand. Import never launches a model or edits the source records.
 
 ### Inspect a conversation
 
-Use `node dist/cli.js list` to find the identifiers in your workspace. These examples use the first conversation.
+Use `node dist/cli.js list` to find the identifiers in your workspace. A row such as `t3  c7  Review orders` shows both identifiers when a task and its only conversation share a title. Use `show t3` for the objective and `show c7` for the conversation.
+
+**Parked** groups work whose linked notes report that state. A missing note leaves the task visible. Archiving a task is a separate choice.
+
+These examples use the first conversation.
 
 | Command after `node dist/cli.js` | Result |
 |---|---|
