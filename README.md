@@ -6,9 +6,33 @@ You leave for a meeting with several AI agents working on different tasks. When 
 
 Meanwhile is a personal workspace for answering that question across projects and coding tools.
 
-**Status** — Design phase. The examples below describe the planned experience. There’s no release to install yet.
+**Status** — You can build the command-line interface (CLI) and open an empty local work index. Session import and Bearings are planned.
 
 [Explore the vision and design](docs/README.md)
+
+## Run from a checkout
+
+Use **Node.js 26.8.1 or later** and npm. The `.node-version` file pins the development version. Run these commands in the repository root.
+
+```sh
+npm ci
+npm run build
+node dist/cli.js --help
+node dist/cli.js list
+```
+
+The first `list` creates `~/.meanwhile/index.sqlite`. Set `MEANWHILE_HOME` to an absolute directory path to use a separate workspace. The CLI works offline after installation.
+
+To try both command names in a temporary directory on macOS or Linux, run the following commands after building.
+
+```sh
+demo="$(mktemp -d)"
+npm install --offline --install-links --prefix "$demo" --cache "$demo/cache" .
+MEANWHILE_HOME="$demo/work" "$demo/node_modules/.bin/meanwhile"
+MEANWHILE_HOME="$demo/work" "$demo/node_modules/.bin/plang" list
+```
+
+Both commands should show **No tracked work yet.** Run `npm run typecheck` and `npm test` to verify the build and test both installed commands in temporary workspaces.
 
 ## Bearings · ตั้งหลัก
 
