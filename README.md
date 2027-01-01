@@ -6,7 +6,7 @@ You leave for a meeting with several AI agents working on different tasks. When 
 
 Meanwhile is a personal workspace for answering that question across projects and coding tools.
 
-**Status** — The command-line interface (CLI) can discover work before import, link selected Claude Code and OpenCode sessions, organize conversations and read their original exchanges. Activity checks and Bearings are planned.
+**Status** — The command-line interface (CLI) can discover work, link selected Claude Code and OpenCode sessions, and show recent activity by task. It also lists current Claude Code sessions before you import any work. Live OpenCode checks and Bearings are planned.
 
 [Explore the vision and design](docs/README.md)
 
@@ -47,7 +47,7 @@ Both commands should show **No tracked work yet.** Run `npm run typecheck` and `
 
 **Read the totals.** The header counts all matching projects, readable anchor notes and distinct sessions before the preview limit. A search or `--anchors` narrows the totals. Use `--all` to expand the same search. A note split across projects counts once. A lane without a readable note contributes its sessions only.
 
-**Read the groups.** The first view shows up to four projects ordered by the latest note date or session activity. It previews one parked item per project and shows the parked count. Use `discover --anchors` to see the rest. A parked note stays visible after you reuse its terminal.
+**Read the groups.** The first view shows up to four projects ordered by the latest note date or source update. A file change can affect this order even if nobody sent a message. It previews one parked item per project and shows the parked count. Use `discover --anchors` to see the rest. A parked note stays visible after you reuse its terminal.
 
 - **History unavailable** means the note has no confirmed links. **Partial history** means only some links resolved. You can still search the note and import individual sessions.
 - **Unlinked sessions** share a project with the other work in that directory. They stay separate even when they have the same title. Discovery excludes sessions covered by an explicit lane closure. You can still import those sessions individually.
@@ -90,21 +90,73 @@ This command saves the display name in the local index for this profile. It leav
 
 Run import again for new sessions. If several OpenCode sessions claim the same Claude transcript, Meanwhile skips the ambiguous link. A missing or ambiguous mapping preserves a saved transcript. Meanwhile stores references and selected metadata locally. It reads messages from the source files on demand. Import never launches a model or edits the source records.
 
-### Inspect a conversation
+### Inspect a task or conversation
 
 Use `node dist/cli.js list` to find the identifiers in your workspace. A row such as `t3  c7  Review orders` shows both identifiers when a task and its only conversation share a title. Use `show t3` for the objective and `show c7` for the conversation.
 
 **Parked** groups work whose linked notes report that state. A missing note leaves the task visible. Archiving a task is a separate choice.
 
-These examples use the first conversation.
+**Read the activity times.** Each conversation shows the latest dated user message and visible assistant response across its selected sessions. Tool calls, thinking, system records and file updates do not count. A response time cannot tell you whether an agent is running.
+
+**Compare the checkpoint.** Meanwhile uses the displayed local time zone to compare messages with the calendar date of a shared checkpoint. If the latest message falls on the checkpoint date, Meanwhile skips the comparison. Missing history or undated messages can make these times incomplete. Conversations with different notes keep separate checkpoints.
 
 | Command after `node dist/cli.js` | Result |
 |---|---|
-| `show c1` | Latest exchange from each session and any available anchor checkpoint |
+| `show t1` | Objective, checkpoint and message times per conversation. Message text stays hidden. |
+| `show c1` | Activity and the latest exchange from each session |
+| `show t1 --details` or `show c1 --details` | Note progress, paths, session identifiers, import metadata and precise message times in UTC |
 | `show c1 --all` | Earlier user and assistant messages in those sessions |
 | `show c1 --linked` | The linked Claude transcript for an OpenCode session. Add `--all` for earlier messages. |
 
+**Source metadata** in `--details` reflects the last import. Meanwhile reads message times from the selected histories each time you run `show`. The OpenCode view uses its native messages. Use `--linked` to inspect the Claude transcript separately.
+
 If the source disappears, the confirmed links remain visible. A missing note, unreadable transcript or incomplete record produces a warning. The source path identifies a local profile or store. Keep paths stable between imports.
+
+### Check activity across conversations
+
+```sh
+node dist/cli.js changes --since 2026-12-20
+node dist/cli.js changes --since 2026-12-20 --tasks
+node dist/cli.js changes --since 2026-12-20T09:30:00+07:00 --details
+```
+
+**Choose a starting point.** A date includes the start of that day in your local time zone. A timestamp requires a time zone offset or `Z`. It includes only messages after that instant.
+
+**Read the latest activity.** Each row shows the latest message time, the conversation, the number of messages in the period, the last speaker and the source. The most recent conversation appears first. Add `--details` to read short excerpts in time order with exact times in UTC and session identifiers.
+
+**Catch up by task.** Use `--tasks` to group matching conversations by project and task, most recent first. Each conversation shows who spoke last, when they spoke and any current checkpoints. The date filter applies to messages. A checkpoint can be older than the period. Conversations without a task appear under their project.
+
+Use `--tasks` for checkpoints or `--details` for message excerpts. Both views support `--archived`.
+
+**Check coverage.** Meanwhile reads the sessions you imported, including parked work and conversations without tasks. Add `--archived` to include archived tasks. New messages in those sessions appear automatically when you run the command. Import new sessions separately.
+
+Messages without usable times appear separately because they may fall outside the period. For missing or damaged histories, Meanwhile shows a warning and the last import time. The index does not record when a transcript was last read successfully.
+
+### Check what is running
+
+```sh
+node dist/cli.js running
+node dist/cli.js running --details
+```
+
+**You can run this before your first import.** Meanwhile asks the installed Claude Code CLI for the [current sessions in the active profile](https://code.claude.com/docs/en/agent-view#list-sessions-as-json) with `claude agents --json`. The command leaves the work index unchanged.
+
+- **Imported sessions** appear under their project with the conversation name and IDs. A match requires the same profile and full session identifier. Archived work stays visible.
+- **Not imported** lists other sessions by folder and name when available. A session without an identifier can appear here too. Meanwhile never assigns a task based on the name or folder.
+- **Details** adds identifiers and the reason for each state. Earlier imports missing from the live list appear separately here. Their absence cannot establish that they closed.
+
+| State | What the check found |
+|---|---|
+| Running | Claude Code reports a busy interactive session or ongoing background work. A working job with no reported process appears as `between steps`. |
+| Waiting | A live process is waiting for input or its background job is blocked. |
+| Idle | A live session explicitly reports that it is idle. |
+| Unknown | A listed session has conflicting reports, an unverified process or an unrecognized state. |
+
+**Blocked jobs without a process** appear as a separate count below the live sessions. Use `running --details` to see their names and job identifiers. The listing alone cannot tell you whether they still need attention.
+
+**Check the scope before closing your laptop.** A failed listing produces a warning. An empty listing means Claude Code reported no sessions for this profile. Other profiles, harnesses and independent processes may still be working.
+
+**OpenCode is outside this check.** The imported database and linked Claude transcript cannot confirm current execution. OpenCode reports [active sessions for a specific server](https://opencode.ai/docs/build/api). Meanwhile avoids calling `opencode api` automatically because that command [can start a background service](https://opencode.ai/docs/troubleshooting/).
 
 ### Local sources
 

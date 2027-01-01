@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-import { readAnchor } from "./anchors.js";
-import { discovery, renderDiscovery, nameProject } from "./discover.js";
-import { harness } from "./catalog.js";
-import { printHistory, printNotes } from "./history.js";
+import { InvalidCutoff } from "./changes.js";
+import { printChanges } from "./changes-cli.js";
+import { discovery, nameProject, searchWork } from "./discover.js";
+import { renderDiscovery } from "./discover-cli.js";
+import { checkExecution } from "./execution.js";
+import { printExecution } from "./execution-cli.js";
+import { printConversations } from "./history-cli.js";
 import { importWork } from "./import-cli.js";
 import { label } from "./terminal.js";
 import { listWork, setArchived, showWork, workspace, type Entry } from "./work-index.js";
@@ -17,8 +20,10 @@ Usage
   meanwhile import [search] [--anchors | --all] [--details]
   meanwhile import [search] --sessions [--all] [--details]
   meanwhile import --manual
-  meanwhile show <task ID>
-  meanwhile show <conversation ID> [--all] [--linked]
+  meanwhile show <task ID> [--details]
+  meanwhile show <conversation ID> [--details] [--all] [--linked]
+  meanwhile changes --since <date or timestamp> [--tasks | --details] [--archived]
+  meanwhile running [--details]
   meanwhile archive <task ID>
   meanwhile restore <task ID>
 
@@ -33,15 +38,7 @@ function taskLine(entry: Entry): string {
 function printList({ rows, hasHidden }: ReturnType<typeof listWork>): void {
   console.log(`${title}\n\nWork index`);
   if (!rows.length) console.log(hasHidden ? "No active work." : "No tracked work yet.");
-  const parked = new Map<string, boolean>();
-  function isParked({ anchorPath }: typeof rows[number]) {
-    if (!anchorPath) return false;
-    if (!parked.has(anchorPath)) {
-      try { parked.set(anchorPath, readAnchor(anchorPath).state === "PARKED"); }
-      catch { parked.set(anchorPath, false); }
-    }
-    return parked.get(anchorPath);
-  }
+  const isParked = (row: typeof rows[number]) => row.anchorState === "PARKED";
 
   for (const [id, project] of Map.groupBy(rows, row => row.projectId)) {
     console.log(`\np${id}  ${label(project[0].project)}`);
@@ -75,24 +72,7 @@ async function printDetails(rows: ReturnType<typeof showWork>, conversation: boo
   const first = rows[0];
   console.log(`${label(first.project)} / ${taskLine(first)}`);
   if (first.objective) console.log(`Objective  ${label(first.objective)}`);
-  printNotes(rows);
-  let previous;
-  for (const row of rows) {
-    if (row.conversationId !== previous) {
-      console.log(`\nc${row.conversationId}  ${label(row.conversation)}`);
-      previous = row.conversationId;
-    }
-    if (row.sessionId === null) {
-      console.log("  No linked sessions.");
-      continue;
-    }
-    console.log(`  ${label(harness(row.source))} / ${label(row.sessionId)}`);
-    if (row.title) console.log(`    ${label(row.title)}`);
-    console.log(`    Source    ${label(row.location)}`);
-    if (row.activityAt) console.log(`    Activity  ${label(row.activityAt)}`);
-    console.log(`    Imported  ${label(row.checkedAt)}`);
-    if (conversation) await printHistory(row, args.includes("--all"), args.includes("--linked"));
-  }
+  await printConversations(rows, conversation, args);
 }
 
 async function main(args: string[]): Promise<number> {
@@ -106,7 +86,8 @@ async function main(args: string[]): Promise<number> {
   const directory = () => workspace(process.env.MEANWHILE_HOME);
   try {
     if (command === "name-project" && args.length === 3) {
-      nameProject(directory(), arg, args[2]);
+      const { repository, name } = nameProject(directory(), arg, args[2]);
+      console.log(label(`Discovery name saved · ${repository} → ${name}`));
       return 0;
     }
     if (command === "import" && args.length === 2 && arg === "--manual") {
@@ -127,10 +108,24 @@ async function main(args: string[]): Promise<number> {
           query: terms[0] ?? "", details: flags.includes("--details"),
           anchorsOnly, sessionsOnly, all,
         };
-        if (command === "discover") renderDiscovery(discovery(directory()), options);
+        if (command === "discover") renderDiscovery(searchWork(discovery(directory()), options), options);
         else await importWork(directory(), options);
         return 0;
       }
+    }
+    if (command === "changes" && arg === "--since" && args[2] && !args[2].startsWith("--")) {
+      const flags = args.slice(3);
+      const tasks = flags.includes("--tasks");
+      const details = flags.includes("--details");
+      if (flags.every(f => ["--tasks", "--details", "--archived"].includes(f))
+          && new Set(flags).size === flags.length && !(tasks && details)) {
+        await printChanges(directory(), args[2], { tasks, details, includeArchived: flags.includes("--archived") });
+        return 0;
+      }
+    }
+    if (command === "running" && (args.length === 1 || (args.length === 2 && arg === "--details"))) {
+      printExecution(await checkExecution(directory()), arg === "--details");
+      return 0;
     }
     if (command === "list" && (args.length <= 1 || (args.length === 2 && arg === "--archived"))) {
       printList(listWork(directory(), arg === "--archived"));
@@ -139,7 +134,7 @@ async function main(args: string[]): Promise<number> {
     if (id && Number.isSafeInteger(number)) {
       const flags = args.slice(2);
       const kind = id[1] === "t" ? "t" : "c";
-      if (command === "show" && flags.every(f => kind === "c" && (f === "--all" || f === "--linked"))
+      if (command === "show" && flags.every(f => f === "--details" || (kind === "c" && (f === "--all" || f === "--linked")))
           && new Set(flags).size === flags.length) {
         await printDetails(showWork(directory(), kind, number), kind === "c", flags);
         return 0;
@@ -154,7 +149,7 @@ async function main(args: string[]): Promise<number> {
     return 2;
   } catch (error) {
     console.error(error instanceof Error ? label(error.message) : "Cannot open the work index.");
-    return 1;
+    return error instanceof InvalidCutoff ? 2 : 1;
   }
 }
 

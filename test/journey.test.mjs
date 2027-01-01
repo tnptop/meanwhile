@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
@@ -38,9 +38,9 @@ function setup(home) {
     INSERT INTO session_message VALUES ('q','native',1,'user','{"text":"Native message"}',1234);
     INSERT INTO kv VALUES ('agent:sessions/native','{"claudeSessionID":"mapped"}');
   `);
-  function run(args, answers = [], expected = 0) {
+  function run(args, answers = [], expected = 0, zone = "Asia/Bangkok") {
     const result = spawnSync(process.execPath, [cli, ...args], {
-      cwd: project, env: { HOME: home, MEANWHILE_OPENCODE_DB: dbFile },
+      cwd: project, env: { HOME: home, MEANWHILE_OPENCODE_DB: dbFile, TZ: zone },
       input: answers.join('\n') + '\n', encoding: 'utf8', timeout: 5000,
     });
     assert.equal(result.status, expected, result.stderr + result.stdout);
@@ -133,7 +133,7 @@ test('moving a link requires an explicit destination and preserves the old conve
   const combined = run(['show', 'c2']);
   assert.match(combined, /Latest answer one/);
   assert.match(combined, /Latest answer two/);
-  assert.match(run(['show', 't1']), /Check totals.*Title one/s);
+  assert.match(run(['show', 't1', '--details']), /Check totals.*Title one/s);
   run(['import', '--manual'], ['claude', '', '/Title one', '1', 'c1', 'move']);
   assert.match(run(['show', 'c1']), /Latest answer one/);
   assert.doesNotMatch(run(['show', 'c2']), /Latest answer one/);
@@ -157,7 +157,7 @@ test('two profiles can share native IDs and a repeated import can be abandoned a
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Saved · c2/);
-  assert.match(run(['show', 'c2']), /other.*one.jsonl/);
+  assert.match(run(['show', 'c2', '--details']), /other.*one.jsonl/);
 });
 
 test('discover keeps parked work beside a new review when the terminal is reused', () => {
@@ -320,7 +320,7 @@ test('an extended checkpoint keeps progress, next action and parked state throug
   assert.match(view, /Parked.*checked 3 reports.*Compare totals/s);
   assert.doesNotMatch(view, /task note unavailable/);
   run(['import', '--manual'], ['both', 'anchors', '1', '1,2', '', 'Store', '', 'yes']);
-  const saved = run(['show', 'c1']);
+  const saved = run(['show', 'c1', '--details']);
   assert.match(saved, /checked 3 reports.*Checkpoint · Compare totals/s);
   assert.doesNotMatch(saved, /step 2\/3/);
 });
@@ -575,7 +575,7 @@ test('import opens discovery and saves the selected group with its recognizable 
   assert.match(saved, /Task +Title one.*Objective +Check repeat orders/s);
   assert.match(run(['list']), /reporting.*t1 +.*c1 +Title one/s);
   assert.doesNotMatch(run(['list']), /Unassigned/);
-  assert.match(run(['show', 't1']), /Check repeat orders.*c1 +Title one/s);
+  assert.match(run(['show', 't1', '--details']), /Check repeat orders.*c1 +Title one/s);
   assert.match(run(['show', 'c1']), /Latest answer one.*Latest answer two/s);
   assert.match(run(['import', 'Title two'], ['1', 'yes']), /c1 +Title one.*Imported · c1/s);
   assert.doesNotMatch(run(['list']), /c2/);
@@ -865,4 +865,452 @@ test('one import can leave an anchor unassigned and later attach it to an existi
   assert.match(assigned, /Task +t1 +Title two.*Imported · c2/s);
   assert.match(run(['show', 't1']), /Check repeat orders.*c1 +Title two.*c2 +Check returns/s);
   assert.doesNotMatch(run(['list']), /Unassigned|t2/);
+});
+
+test('a caller can search, import and inspect work without terminal input or output', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-headless-'));
+  const { run, dbFile } = setup(tmp.path);
+  const result = spawnSync(process.execPath,
+    [join(import.meta.dirname, 'headless.mjs'), join(tmp.path, '.meanwhile')], {
+      cwd: tmp.path, env: { HOME: tmp.path, MEANWHILE_OPENCODE_DB: dbFile },
+      input: '', encoding: 'utf8', timeout: 5000,
+    });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+  assert.match(run(['list']), /Parked.*t1 +c1 +Title one/s);
+});
+
+function timedTurn(type, timestamp, content, extra = {}) {
+  return JSON.stringify({ type, timestamp, message: { content }, ...extra }) + '\n';
+}
+
+test('show uses visible exchanges across resets even when the transcript changed a day later', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-activity-'));
+  const { run, files, anchor } = setup(tmp.path);
+  writeFileSync(anchor, 'STATE 2026-12-30 | ACTIVE | next: Check totals\nCompare orders\n');
+  writeFileSync(files[0], timedTurn('user', '2026-12-30T07:40:00Z', 'Private prompt') +
+    timedTurn('assistant', '2026-12-30T07:53:29.356Z', 'Private response'));
+  writeFileSync(files[1], timedTurn('assistant', '2026-12-29T07:00:00Z', 'Earlier session') +
+    timedTurn('assistant', '2026-12-31T11:00:00Z', [{ type: 'thinking', thinking: 'hidden' }, { type: 'tool_use' }]) +
+    timedTurn('user', '2026-12-31T12:00:00Z', [{ type: 'tool_result' }]) +
+    timedTurn('system', '2026-12-31T14:57:16Z', 'status'));
+  const touched = new Date('2026-12-31T14:57:16.748Z');
+  for (const file of files.slice(0, 2)) utimesSync(file, touched, touched);
+  run(['import', 'Compare orders'], ['1', 'yes']);
+  const view = run(['show', 't1']);
+  assert.match(view, /Checkpoint · 2026-12-30.*Check totals/s);
+  assert.match(view, /c1 .*Claude Code · 2 sessions/);
+  assert.match(view, /Asia\/Bangkok/);
+  assert.match(view, /Last user +2026-12-30 14:40/);
+  assert.match(view, /Last response +2026-12-30 14:53/);
+  assert.doesNotMatch(view, /same day|order unknown/i);
+  assert.doesNotMatch(view, /2026-12-31|after checkpoint|\.jsonl|Imported|Private|Earlier session|hidden|running|idle/);
+  const detail = run(['show', 't1', '--details']);
+  assert.match(detail, /one\.jsonl.*File modified +2026-12-31T14:57:16.*2026-12-30T07:53:29.356Z/s);
+  assert.doesNotMatch(detail, /Private response/);
+});
+
+test('OpenCode counts visible responses before an unanswered user turn and keeps linked history distinct', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-opencode-activity-'));
+  const { run, dbFile, files, log } = setup(tmp.path);
+  writeFileSync(log, `mapped\t${files[3]}\n`);
+  {
+    using db = new DatabaseSync(dbFile);
+    const add = db.prepare("INSERT INTO session_message VALUES (?, 'native', ?, ?, ?, ?)");
+    add.run('a', 2, 'assistant', '{"text":"Native answer"}', Date.parse('2026-12-20T16:50:00Z'));
+    add.run('b', 3, 'assistant', '{"summary":true,"text":"automatic summary"}', Date.parse('2026-12-20T17:10:00Z'));
+    add.run('c', 4, 'assistant', '{"ignored":true,"text":"ignored text"}', Date.parse('2026-12-20T17:20:00Z'));
+    add.run('d', 5, 'user', '{"text":"More orders?"}', Date.parse('2026-12-20T17:30:00Z'));
+  }
+  writeFileSync(files[3], timedTurn('assistant', '2026-12-22T02:00:00Z', 'Linked response'));
+  run(['import', 'Review in OpenCode'], ['1', 'yes']);
+  const show = run(['show', 'c1']);
+  assert.match(show, /Last user +2026-12-21 00:30.*Last response +2026-12-20 23:50/s);
+  assert.match(show, /continued after checkpoint.*More orders/s);
+  assert.doesNotMatch(show, /Native answer|Linked response|\.db|\.jsonl|ignored text/);
+  const utc = run(['show', 't1'], [], 0, 'UTC');
+  assert.match(utc, /Last user +2026-12-20 17:30/);
+  assert.doesNotMatch(utc, /same day|order unknown|continued after|Native answer|More orders/);
+  assert.match(run(['show', 'c1', '--all']), /Native answer.*More orders/s);
+  assert.match(run(['show', 'c1', '--linked']), /Linked Claude transcript.*Last response +2026-12-22 09:00.*Linked response/s);
+});
+
+test('undated turns and missing sessions qualify activity instead of reporting false freshness', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-gaps-'));
+  const { run, files } = setup(tmp.path);
+  writeFileSync(files[0], timedTurn('assistant', '2026-12-18T07:00:00Z', 'Older answer') +
+    timedTurn('assistant', '2026-12-32T03:00:00Z', 'Unknown date') +
+    timedTurn('user', '2026-12-23T03:00:00Z', '<agent-message from="a2">agent update</agent-message>') +
+    timedTurn('user', '2026-12-24T03:00:00Z', '<teammate-message teammate_id="a2">update</teammate-message>') +
+    timedTurn('user', '2026-12-25T03:00:00Z', 'reminder', { isMeta: true }) +
+    timedTurn('assistant', '2026-12-26T03:00:00Z', 'error', { isApiErrorMessage: true }));
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  renameSync(files[1], files[1] + '.away');
+  const read = run(['show', 't1']);
+  assert.match(read, /Last user +Unknown.*Last response +2026-12-18 14:00/s);
+  assert.match(read, /1 message without a usable time/);
+  assert.match(read, /incomplete.*unavailable/is);
+  assert.doesNotMatch(read, /after checkpoint|up to date|idle|running|agent update|Older answer/i);
+  const detail = run(['show', 't1', '--details']);
+  assert.match(detail, /two\.jsonl.*Imported.*unavailable/s);
+});
+
+test('a task with two conversations compares each message only with its own checkpoint', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-checkpoints-'));
+  const { run, files } = setup(tmp.path);
+  addLane(tmp.path, 'reporting', 'returns');
+  writeFileSync(files[0], timedTurn('assistant', '2026-12-21T01:00:00Z', 'Review complete'));
+  writeFileSync(files[1], timedTurn('user', '2026-12-20T02:00:00Z', 'Review orders'));
+  const other = join(tmp.path, '.claude', 'projects', 'reporting', 'returns.jsonl');
+  appendFileSync(other, timedTurn('assistant', '2026-12-18T15:45:19+07:00', 'New figures'));
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['import', 'Check returns'], ['1', 'edit', '', 'p1', 't1', 'yes']);
+  const task = run(['show', 't1']);
+  const [first, second] = task.split('c2  ');
+  assert.match(first, /Compare totals.*Last response +2026-12-21 08:00:00.*after checkpoint/s);
+  assert.match(second, /Verify returns.*Last response +2026-12-18 15:45:19/s);
+  assert.doesNotMatch(second, /after checkpoint/);
+  assert.doesNotMatch(task, /Review complete|New figures/);
+});
+
+test('changes reads selected messages since local midnight across resets without writing the index', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-since-'));
+  const { run, files, index } = setup(tmp.path);
+  writeFileSync(files[0], timedTurn('user', '2026-12-19T16:59:59Z', 'Earlier') +
+    timedTurn('user', '2026-12-19T17:00:00Z', 'Private question'));
+  writeFileSync(files[1], timedTurn('assistant', '2026-12-19T17:30:00Z', 'Private answer'));
+  writeFileSync(files[2], timedTurn('user', '2026-12-23T09:00:00Z', 'Unselected'));
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  const snapshot = readFileSync(index);
+  appendFileSync(files[0], timedTurn('user', '2026-12-20T01:00:00+07:00', 'Follow up') +
+    timedTurn('assistant', '2026-12-21T01:00:00Z', [{ type: 'tool_use' }]));
+  const day = run(['changes', '--since', '2026-12-20']);
+  assert.match(day, /2026-12-20.*Asia\/Bangkok/);
+  assert.match(day, /2026-12-20 01:00:00.*reporting.*t1 +c1 +Check repeat orders.*3 messages.*You.*Claude Code/);
+  assert.doesNotMatch(day, /Earlier|Private|Unselected|Follow up|2026-12-21|\.jsonl|order unknown/);
+  assert.match(run(['changes', '--since', '2026-12-20'], [], 0, 'UTC'), /No messages/);
+  assert.match(run(['changes', '--since', '2026-12-20T00:30:00+07:00']), /1 message · You/);
+  assert.deepEqual(readFileSync(index), snapshot);
+});
+
+test('changes orders native messages across conversations and separates missing or undated evidence', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-events-'));
+  const { run, files, dbFile } = setup(tmp.path);
+  writeFileSync(files[0], timedTurn('assistant', '2026-12-21T01:00:00.034Z', 'Checks passed') +
+    timedTurn('user', 'bad time', 'Unknown date') + message('assistant', 'No date'));
+  writeFileSync(files[3], timedTurn('assistant', '2026-12-22T01:00:00Z', 'Linked duplicate'));
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['import', 'Review in OpenCode'], ['1', 'p1', 'yes']);
+  {
+    using db = new DatabaseSync(dbFile);
+    const add = db.prepare("INSERT INTO session_message VALUES (?, 'native', ?, ?, ?, ?)");
+    add.run('a', 2, 'user', '{"text":"Check orders"}', Date.parse('2026-12-21T01:00:00.010Z'));
+    add.run('b', 3, 'assistant', '{"text":"Ready to review"}', Date.parse('2026-12-21T01:00:00.040Z'));
+  }
+  renameSync(files[1], files[1] + '.away');
+  appendFileSync(files[0], '{"incomplete":');
+  const args = ['changes', '--since', '2026-12-21'];
+  const brief = run(args);
+  assert.match(brief, /c2 +Review in OpenCode.*2 messages.*OpenCode.*t1 +c1 +Check repeat orders.*1 message/s);
+  assert.match(brief, /Unknown time.*c1.*2 messages/s);
+  assert.match(brief, /Incomplete coverage.*invalid Claude Code.*unavailable.*Last import/s);
+  assert.doesNotMatch(brief, /Checks passed|Ready to review|Linked duplicate|No date|\.jsonl/);
+  const detail = run([...args, '--details']);
+  assert.match(detail, /01:00:00\.01Z.*OpenCode.*native.*You.*Check orders.*01:00:00\.034Z.*Claude Code.*one.*Assistant.*Checks passed.*01:00:00\.04Z.*Ready to review/s);
+  assert.match(detail, /Unknown time.*Unknown date.*No date.*Incomplete coverage.*two\.jsonl/s);
+  assert.doesNotMatch(detail, /Linked duplicate|Native message|1970/);
+  const empty = run(['changes', '--since', '2026-12-23']);
+  assert.match(empty, /No dated matches.*Unknown time.*Incomplete coverage/s);
+  assert.doesNotMatch(empty, /No messages|Nothing changed|idle|running/i);
+});
+
+test('changes validates the cutoff before reading work and includes archived tasks on request', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-window-'));
+  const { run, files, index } = setup(tmp.path);
+  const args = ['changes', '--since', '2026-12-21'];
+  for (const input of ['2026-02-29', 'today', '2026-12-21T00:00:00']) {
+    assert.match(run(['changes', '--since', input], [], 2), /YYYY-MM-DD.*offset/);
+  }
+  for (const invalid of [['changes'], ['changes', '--since'], [...args, '--details', '--details'], [...args, '--all']]) {
+    assert.match(run(invalid, [], 2), /usage/i);
+  }
+  assert.match(run(args), /No tracked sessions/);
+  assert.equal(existsSync(index), false);
+  writeFileSync(files[0], timedTurn('assistant', '2026-12-21T10:00:00.001Z', 'First'));
+  writeFileSync(files[1], timedTurn('user', '2026-12-21T10:00:00.002Z', 'Second'));
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['archive', 't1']);
+  assert.match(run(args), /No tracked sessions.*--archived/s);
+  const brief = run(['changes', '--since', '2026-12-21T10:00:00.001Z', '--archived']);
+  assert.match(brief, /After .*\.001.*t1 +c1.*archived.*1 message · You/s);
+  const detail = run([...args, '--archived', '--details']);
+  assert.match(detail, /First.*Second/s);
+});
+
+test('changes --tasks pairs the latest visible turn with the current checkpoint across resets', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-task-view-'));
+  const { run, files, anchor } = setup(tmp.path);
+  writeFileSync(files[0], timedTurn('assistant', '2026-12-20T08:15:00Z', 'Private response'));
+  writeFileSync(files[1], timedTurn('user', '2026-12-20T07:30:00Z', 'Private request'));
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  writeFileSync(anchor, 'STATE 2026-12-20 | PARKED | next: Review the sample\nCheck repeat orders\n');
+  const args = ['changes', '--since', '2026-12-20'];
+  const view = run([...args, '--tasks']);
+  assert.match(view, /reporting\n\s+t1 +Check repeat orders.*Parked/);
+  assert.match(view, /Last response +· 2026-12-20 15:15:00.*Checkpoint +· 2026-12-20 · Review the sample/s);
+  assert.equal(view.match(/Review the sample/g).length, 1);
+  assert.doesNotMatch(view, /Private|\.jsonl|order unknown|Compare totals|2 messages/);
+  assert.doesNotMatch(run(args), /Checkpoint|Review the sample/);
+  assert.match(run(['changes', '--since', '2026-12-21', '--tasks']), /No messages/);
+});
+
+test('changes --tasks keeps independent checkpoints under one task in latest activity order', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-task-groups-'));
+  const { run, files } = setup(tmp.path);
+  addLane(tmp.path, 'reporting', 'returns');
+  writeFileSync(files[0], timedTurn('assistant', '2026-12-20T01:00:00Z', 'Earlier'));
+  writeFileSync(files[1], timedTurn('assistant', '2026-12-20T02:00:00Z', 'Review complete'));
+  const other = join(tmp.path, '.claude', 'projects', 'reporting', 'returns.jsonl');
+  appendFileSync(other, timedTurn('user', '2026-12-21T01:30:00Z', 'What about returns?'));
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['import', 'Check returns'], ['1', 'edit', '', 'p1', 't1', 'yes']);
+  const args = ['changes', '--since', '2026-12-20', '--tasks'];
+  const view = run(args);
+  assert.equal(view.match(/t1 +Check repeat orders/g).length, 1);
+  assert.match(view, /t1 +Check repeat orders\n\s+c2 +Check returns\n\s+Last user +· 2026-12-21 08:30:00.*Verify returns.*c1 .*Parked.*Last response +· 2026-12-20 09:00:00.*Compare totals/s);
+  const later = run(['changes', '--since', '2026-12-21', '--tasks']);
+  assert.match(later, /c2 +Check returns.*Verify returns/s);
+  assert.doesNotMatch(later, /Parked|Compare totals/);
+  run(['archive', 't1']);
+  assert.match(run(args), /No tracked sessions/);
+  assert.match(run([...args, '--archived']), /t1 +Check repeat orders.*archived.*Verify returns/s);
+});
+
+test('changes --tasks keeps linked notes across a manual reset and marks missing evidence', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-task-gaps-'));
+  const { run, files, anchor } = setup(tmp.path);
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['import', '--manual'], ['claude', '', '/Title extra', '1', 'c1', 'yes']);
+  appendFileSync(files[2], timedTurn('user', '2026-12-22T07:00:00Z', 'Private follow-up'));
+  const args = ['changes', '--since', '2026-12-22', '--tasks'];
+  const view = run(args);
+  assert.match(view, /Last user +· 2026-12-22 14:00:00.*Checkpoint +· 2026-12-20 · Compare totals/s);
+  assert.doesNotMatch(view, /Parked|Private follow-up/);
+  renameSync(anchor, anchor + '.away');
+  renameSync(files[1], files[1] + '.away');
+  assert.match(run(args), /Anchor note unavailable.*Unknown time.*Incomplete coverage.*unavailable/s);
+  assert.match(run([...args, '--details'], [], 2), /Invalid command/);
+  assert.match(run([...args, '--tasks'], [], 2), /Invalid command/);
+});
+
+test('changes --tasks keeps unassigned work visible and summarizes undated messages once per conversation', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-task-unassigned-'));
+  const { run, files } = setup(tmp.path);
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['import', '--sessions', 'Title extra'], ['1', 'p1', 'yes']);
+  appendFileSync(files[2], timedTurn('assistant', '2026-12-22T07:00:00Z', 'Private reply'));
+  const view = run(['changes', '--since', '2026-12-22', '--tasks']);
+  assert.match(view, /reporting\n\s+c2 +Title extra.*Last response +· 2026-12-22 14:00:00/s);
+  assert.match(view, /Unknown time.*c1 +Check repeat orders · 8 messages.*c2 +Title extra · 4 messages/s);
+  assert.doesNotMatch(view, /Compare totals|Private reply/);
+});
+
+test('running reports missing coverage separately from an empty list, history and stale leases', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-running-'));
+  const { run, index, files, anchor } = setup(tmp.path);
+  assert.match(run(['running']), /Live session list unavailable/);
+  assert.equal(existsSync(index), false);
+  appendFileSync(anchor, 'pid: 99999999\n');
+  appendFileSync(files[0], timedTurn('assistant', new Date().toISOString(), 'The task is finished'));
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['archive', 't1']);
+  const snapshot = readFileSync(index);
+  const view = run(['running']);
+  assert.match(view, /Live session list unavailable/);
+  assert.doesNotMatch(view, /0 running|no sessions|No live session match/i);
+  assert.match(runningWithClaude(tmp.path, []), /reported no sessions/);
+  assert.doesNotMatch(view, /task is finished|safe to|Title extra|99999999|\.jsonl/i);
+  const detail = run(['running', '--details']);
+  assert.match(detail, /t1 +c1 .*archived.*Claude Code.*one.*two/is);
+  assert.doesNotMatch(detail, /No live session match/);
+  assert.deepEqual(snapshot, readFileSync(index));
+  assert.match(run(['running', '--all'], [], 2), /Invalid command/);
+});
+
+// A disposable command on PATH supplies the same public listing as Claude Code.
+function runningWithClaude(home, records, flags = [], env = {}) {
+  const bin = join(home, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh
+[ "$*" = "agents --json" ] || exit 1
+printf '%s\\n' "$LISTING"
+`, { mode: 0o700 });
+  return execFileSync(process.execPath, [cli, 'running', ...flags], {
+    cwd: home, env: { HOME: home, PATH: bin, LISTING: JSON.stringify(records), ...env }, encoding: 'utf8', timeout: 5000,
+  });
+}
+
+test('running matches live Claude sessions by profile and full identifier even after archive', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-live-'));
+  const { run } = setup(tmp.path);
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['archive', 't1']);
+  const live = { kind: 'interactive', pid: process.pid, status: 'busy', name: 'Private session title' };
+  const records = [{ ...live, sessionId: 'one' }, { ...live, sessionId: 'two', status: 'idle' },
+    { ...live, sessionId: 'one-extra', name: 'Extra review' }];
+  const view = runningWithClaude(tmp.path, records);
+  assert.match(view, /2 running · 0 waiting · 1 idle · 0 unknown/);
+  assert.match(view, /reporting\n +Running +t1 +c1 +Check repeat orders .*archived.*Idle +t1 +c1/s);
+  assert.match(view, /Not imported\n +Running +Extra review/);
+  assert.doesNotMatch(view, /Private session|one-extra|safe to/);
+  const details = runningWithClaude(tmp.path, records, ['--details']);
+  assert.match(details, /one .*busy.*Idle.*two .*idle.*one-extra/s);
+  const wrong = runningWithClaude(tmp.path, records, [], { CLAUDE_CONFIG_DIR: join(tmp.path, 'other') });
+  assert.match(wrong, /2 running · 0 waiting · 1 idle · 0 unknown.*Not imported.*Outside the active profile · 2 imported sessions/s);
+  assert.doesNotMatch(wrong, /Check repeat orders|archived/);
+  const stale = runningWithClaude(tmp.path, [{ ...live, sessionId: 'one', pid: 99999999 }, records[2]]);
+  assert.match(stale, /1 running · 0 waiting · 0 idle · 1 unknown.*No verified live process/s);
+});
+
+test('running distinguishes waiting for input from work between background steps', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-waiting-'));
+  const { run } = setup(tmp.path);
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  const loop = { sessionId: 'one', kind: 'background', state: 'working' };
+  const waiting = { sessionId: 'two', kind: 'interactive', status: 'waiting', pid: process.pid, waitingFor: 'Private question' };
+  const view = runningWithClaude(tmp.path, [{ ...loop, pid: process.pid, status: 'idle' }, waiting], ['--details']);
+  assert.match(view, /1 running · 1 waiting · 0 idle · 0 unknown/);
+  assert.match(view, /Running.*Background.*Waiting.*input/s);
+  assert.doesNotMatch(view, /Private question/);
+  const blocked = { kind: 'background', sessionId: 'two', state: 'blocked', id: 'job2' };
+  const paused = runningWithClaude(tmp.path, [loop, blocked]);
+  assert.match(paused, /1 running · 0 waiting · 0 idle · 0 unknown/);
+  assert.match(paused, /Running +t1 +c1 +Check repeat orders · between steps/);
+  assert.doesNotMatch(view, /between steps/);
+  assert.match(paused, /1 blocked background job without a process · --details/);
+  const detail = runningWithClaude(tmp.path, [loop, blocked], ['--details']);
+  assert.match(detail, /1 blocked background job without a process\n +reporting \/ t1 +c1 +Check repeat orders.*job2/s);
+  assert.doesNotMatch(detail, /No live session match|Waiting /);
+  const live = runningWithClaude(tmp.path, [{ ...blocked, pid: process.pid, status: 'waiting' }]);
+  assert.match(live, /1 waiting.*Waiting +t1 +c1/s);
+  assert.doesNotMatch(live, /without a process/);
+  assert.match(runningWithClaude(tmp.path, [loop, loop, { ...waiting, status: 'unexpected' }]), /2 unknown/);
+  const failed = runningWithClaude(tmp.path, { error: 'Private failure' });
+  assert.match(failed, /Live session list unavailable/);
+  assert.doesNotMatch(failed, /Private failure|0 running/);
+});
+
+test('running never substitutes a linked Claude process for native OpenCode evidence', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-native-'));
+  const { run } = setup(tmp.path);
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['import', 'Review in OpenCode'], ['1', 'p1', 'yes']);
+  const records = ['one', 'two', 'native', 'mapped'].map(sessionId =>
+    ({ sessionId, kind: 'interactive', pid: process.pid, status: 'idle' }));
+  const view = runningWithClaude(tmp.path, records);
+  assert.match(view, /0 running · 0 waiting · 4 idle · 0 unknown/);
+  assert.match(view, /Not imported.*Idle +native.*Idle +mapped.*OpenCode.*not checked/s);
+  assert.doesNotMatch(view, /Review in OpenCode|safe to|all idle/i);
+  const idle = runningWithClaude(tmp.path, records, ['--details']);
+  assert.match(idle, /OpenCode \/ native · No live server check/);
+});
+
+test('running scopes an all-idle result to the active profile and rejects a stale background process', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-idle-'));
+  const { run } = setup(tmp.path);
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  const one = { sessionId: 'one', kind: 'background', state: 'done', pid: process.pid, status: 'idle' };
+  const two = { sessionId: 'two', kind: 'interactive', pid: process.pid, status: 'idle' };
+  const view = runningWithClaude(tmp.path, [one, two]);
+  assert.match(view, /active profile.*0 running · 0 waiting · 2 idle · 0 unknown.*Idle +t1 +c1.*Idle +t1 +c1/s);
+  assert.doesNotMatch(view, /safe|suspend|close the lid/i);
+  const stale = runningWithClaude(tmp.path, [{ ...one, state: 'working', pid: 99999999 }, two]);
+  assert.match(stale, /0 running · 0 waiting · 1 idle · 1 unknown/);
+});
+
+test('running shows named sessions before the first import without creating an index', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-new-'));
+  const view = runningWithClaude(tmp.path, [
+    { kind: 'interactive', sessionId: 'fresh', status: 'idle', pid: process.pid, name: 'Review the invoice' },
+    { kind: 'background', state: 'working', id: 'job37', cwd: '/private/reporting' },
+    { kind: 'interactive', status: 'waiting', pid: process.pid, name: 'Confirm\nrate\u001b', waitingFor: 'Private question' },
+  ]);
+  assert.match(view, /1 running · 1 waiting · 1 idle · 0 unknown/);
+  assert.match(view, /Not imported.*Running +reporting.*job37.*Waiting +Confirm rate.*Idle +Review the invoice/s);
+  assert.doesNotMatch(view, /Private question|\/private|\u001b/);
+  assert.equal(existsSync(join(tmp.path, '.meanwhile')), false);
+});
+
+test('running shows four live conversations and leaves twenty earlier sessions in details', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-resets-'));
+  const { run, index, log, files } = setup(tmp.path);
+  const records = [];
+  for (let task = 0; task < 4; task++) {
+    const name = 'Invoice review ' + task;
+    const note = join(tmp.path, '.claude/task-anchors/reporting', 'group' + task + '.md');
+    writeFileSync(note, 'STATE 2026-12-20 | ACTIVE | next: check\n' + name + '\n');
+    const lane = join(dirname(dirname(log)), 'group' + task);
+    mkdirSync(lane);
+    for (let n = 0; n < 6; n++) {
+      const sessionId = 'group' + task + '-session' + n;
+      const file = join(dirname(files[0]), sessionId + '.jsonl');
+      writeFileSync(file, message('user', 'Private conversation'));
+      appendFileSync(join(lane, 'log'), sessionId + '\t' + file + '\n');
+      if (n === 5) records.push({ sessionId, kind: 'interactive', pid: process.pid, status: 'idle' });
+    }
+  }
+  run(['import', 'Invoice review '], ['*', 'yes']);
+  const before = readFileSync(index);
+  const summary = runningWithClaude(tmp.path, records);
+  assert.match(summary, /0 running · 0 waiting · 4 idle · 0 unknown/);
+  for (let i = 0; i < 4; i++) assert.match(summary, new RegExp('Idle +t[0-9]+ +c[0-9]+ +Invoice review ' + i));
+  assert.doesNotMatch(summary, /Private|No live session match|Not imported/);
+  const detail = runningWithClaude(tmp.path, records, ['--details']);
+  assert.equal(detail.match(/No live session match/g)?.length, 20);
+  assert.deepEqual(readFileSync(index), before);
+});
+
+test('running still shows live work when the index cannot supply labels', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-damaged-'));
+  const { run, index } = setup(tmp.path);
+  run(['list']);
+  writeFileSync(index, 'not a database');
+  const view = runningWithClaude(tmp.path, [{ kind: 'background', state: 'working', name: 'Review totals' }]);
+  assert.match(view, /1 running.*Work index unavailable.*Review totals/s);
+  assert.doesNotMatch(view, /Not imported/);
+  assert.equal(readFileSync(index, 'utf8'), 'not a database');
+});
+
+test('running flags ambiguous records without presenting either process as the match', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-conflicts-'));
+  const record = { kind: 'interactive', status: 'busy', sessionId: 'conflict', pid: process.pid };
+  const view = runningWithClaude(tmp.path, [
+    { ...record, name: 'First label' }, { ...record, name: 'Second label', status: 'idle' }, null,
+  ], ['--details']);
+  assert.match(view, /0 running · 0 waiting · 0 idle · 2 unknown/);
+  assert.match(view, /conflict.*Multiple session matches.*Invalid session record/s);
+  assert.doesNotMatch(view, /First label|Second label|PID/);
+});
+
+test('running collapses four processless blocked jobs alongside four live idle sessions', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-blocked-'));
+  const blocked = [1, 2, 3, 4].map(i => ({
+    kind: 'background', state: 'blocked', name: 'Old review ' + i, id: 'job' + i,
+  }));
+  const idle = [1, 2, 3, 4].map(i => ({
+    kind: 'interactive', status: 'idle', pid: process.pid, name: 'Current review ' + i,
+  }));
+  const view = runningWithClaude(tmp.path, [...blocked, ...idle]);
+  assert.match(view, /0 running · 0 waiting · 4 idle · 0 unknown/);
+  assert.equal(view.match(/Idle +Current review/g)?.length, 4);
+  assert.match(view, /4 blocked background jobs without a process · --details/);
+  assert.doesNotMatch(view, /Old review|job[1-4]|Waiting /);
+  const details = runningWithClaude(tmp.path, blocked, ['--details']);
+  assert.match(details, /0 running · 0 waiting · 0 idle · 0 unknown/);
+  assert.doesNotMatch(details, /reported no sessions|--details|Waiting /);
+  for (const job of blocked) assert.ok(details.includes(job.name + ' · ' + job.id));
+  const stale = runningWithClaude(tmp.path, [{ ...blocked[0], pid: 99999999 }]);
+  assert.match(stale, /1 unknown.*Background process no longer verified/s);
+  assert.doesNotMatch(stale, /without a process/);
 });

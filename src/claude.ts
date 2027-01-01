@@ -126,6 +126,7 @@ function visibleText(role: string, text: string): string {
   if (/^<(?:task-notification|system-update|conversation-checkpoint|local-command-[^>]+|bash-std(?:out|err))>/.test(body)) {
     return "";
   }
+  if (/^<(?:agent-message|teammate-message)(?:\s|>)/.test(body)) return "";
   if (body.startsWith("<command-")) {
     const name = body.match(/<command-name>(.*?)<\/command-name>/)?.[1];
     const args = body.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1];

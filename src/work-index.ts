@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { readNotes } from "./anchors.js";
 import type { Candidate } from "./sources.js";
 import { openStore, transaction } from "./store.js";
 
@@ -54,17 +55,31 @@ export function listWork(directory: string, includeArchived = false) {
         THEN MIN(s.anchor_path) END AS anchorPath
     ${entries} LEFT JOIN sessions s ON s.conversation_id = c.id
     GROUP BY c.id ORDER BY p.id, t.id IS NULL, t.id, c.id`).all() as (Entry & { anchorPath: string | null })[];
-  const rows = includeArchived ? all : all.filter(row => !row.archived);
+  const visible = includeArchived ? all : all.filter(row => !row.archived);
+  const notes = readNotes(visible);
+  const rows = visible.map(row => ({
+    ...row, anchorState: row.anchorPath ? notes.get(row.anchorPath)?.state ?? "UNKNOWN" : undefined,
+  }));
   return { rows, hasHidden: rows.length < all.length };
+}
+
+const sessionQuery = `SELECT ${columns}, t.objective, s.source, s.session_id AS sessionId,
+           s.location, s.title, s.activity_at AS activityAt, s.checked_at AS checkedAt,
+           s.linked_location AS linkedLocation, s.anchor_path AS anchorPath
+    ${entries}`;
+
+export function trackedSessions(directory: string, includeArchived = false) {
+  using db = openStore(directory, "preview");
+  return db.prepare(`${sessionQuery}
+    JOIN sessions s ON s.conversation_id = c.id
+    WHERE ? OR t.archived IS NOT 1
+    ORDER BY c.id, s.rowid`).all(Number(includeArchived)) as (Entry & Evidence)[];
 }
 
 export function showWork(directory: string, kind: "t" | "c", id: number) {
   using db = openStore(directory);
   const result = db.prepare(`
-    SELECT ${columns}, t.objective, s.source, s.session_id AS sessionId,
-           s.location, s.title, s.activity_at AS activityAt, s.checked_at AS checkedAt,
-           s.linked_location AS linkedLocation, s.anchor_path AS anchorPath
-    ${entries}
+    ${sessionQuery}
     LEFT JOIN sessions s ON s.conversation_id = c.id
     WHERE ${kind === "t" ? "t.id" : "c.id"} = ?
     ORDER BY c.id, s.rowid`).all(id) as Detail[];

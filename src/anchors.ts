@@ -24,6 +24,18 @@ export function readAnchor(path: string) {
   return { state, date, progress, next, objective: objective?.trim(), path };
 }
 
+// Preserve unavailable references so clients can distinguish a missing note
+// from a session that never had one. Read each linked note at most once.
+export function readNotes(rows: { anchorPath: string | null }[]) {
+  const notes = new Map<string, ReturnType<typeof readAnchor> | null>();
+  for (const { anchorPath: path } of rows) {
+    if (!path || notes.has(path)) continue;
+    try { notes.set(path, readAnchor(path)); }
+    catch { notes.set(path, null); }
+  }
+  return notes;
+}
+
 function children(path: string, warnings: string[]) {
   try {
     if (!lstatSync(path).isDirectory()) throw new Error();
