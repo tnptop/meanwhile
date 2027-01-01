@@ -28,7 +28,7 @@ Meanwhile helps you find the work you chose to track and return to the discussio
 
 ## Roles
 
-**Partner** — Your point of contact across **projects**. It helps you decide what needs attention.
+**[Partner](docs/design/2027-01-01-partner-learning.md)** — Your point of contact across **projects**. It helps you decide what needs attention.
 
 **Task agent** — The agent responsible for progress and verification against a **brief**.
 

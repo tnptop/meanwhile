@@ -6,13 +6,15 @@
 |---|---|---|
 | What should it feel like to return from a meeting? | [The mental workplace](vision/2026-12-31-the-mental-workplace.md) | Proposal |
 | Why include work I already saw in my morning briefing? | [Bearings · Returning to a train of thought](design/2027-01-01-bearings.md) | Accepted |
+| When does a handoff release me from a commitment? | [Accountability and handoffs](design/2027-01-01-accountability.md) | Accepted |
+| Which lessons carry over to another workplace? | [How the partner learns from you](design/2027-01-01-partner-learning.md) | Accepted |
 | How can I scroll back if the model starts fresh? | [Conversation lifetimes](design/2026-12-28-conversation-lifetimes.md) | Proposal |
 | What changes when I ask about another task? | [Continuity and coordination](design/2026-12-28-continuity-and-coordination.md) | Accepted |
 | When should independent work come back to the team? | [Working in parallel](design/2026-12-31-working-in-parallel.md) | Proposal |
 
 ## Implementation planning
 
-**Next up is [M1a](plans/2026-12-31-m1-work-index.md#m1a-persist-the-work-index).** M0 opens an empty workspace. M1a adds organization and storage, M1b connects local sources and M1c checks what changed. Bearings comes later.
+**[M1c](plans/2026-12-31-m1-work-index.md#m1c-inspect-activity-and-execution) is implemented.** M1a added organization and storage. M1b connected local sources. M1c checks recent activity and current execution separately. Bearings comes later.
 
 | Question | Read | Status |
 |---|---|---|
