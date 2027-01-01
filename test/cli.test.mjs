@@ -80,7 +80,7 @@ test('help and invalid commands never open storage', () => {
   assert.equal(help.status, 0);
   assert.match(help.stdout, /list/);
   for (const args of [['unknown'], ['list', 'extra'], ['show'], ['archive', 'c1'],
-    ['show', 't0'], ['show', 't1.5'], ['restore', 't1', 't2'], ['import', '--invalid'],
+    ['show', 't1', '--all'], ['show', 'c1', '--details', '--details'], ['show', 't0'], ['show', 't1.5'], ['restore', 't1', 't2'], ['import', '--invalid'],
     ['discover', '--all', '--anchors'], ['discover', '--unknown'], ['name-project', 'one']]) {
     const bad = run('plang', args);
     assert.equal(bad.status, 2);
@@ -140,12 +140,12 @@ test('installed commands recover, inspect and archive only the selected work', (
 
   const list = launch('plang', 'list');
   assert.match(list, /Reporting.*Correct repeat orders.*Counting rule.*Export review.*Unassigned.*Open questions/s);
-  const detail = launch('meanwhile', 'show', id);
+  const detail = launch('meanwhile', 'show', id, '--details');
   assert.match(detail, /Keep stores separate/);
   assert.match(detail, /alpha \/ start.*alpha \/ continued|alpha \/ continued.*alpha \/ start/s);
   assert.match(detail, /beta \/ start/);
   assert.doesNotMatch(detail, /Open questions/);
-  const one = launch('plang', 'show', review);
+  const one = launch('plang', 'show', review, '--details');
   assert.match(one, /fixture:\/\/beta\/start/);
   assert.doesNotMatch(one, /Counting rule|alpha/);
 
@@ -157,7 +157,7 @@ test('installed commands recover, inspect and archive only the selected work', (
   assert.match(launch('meanwhile', 'show', review), /\[archived\]/);
   launch('plang', 'restore', id);
   assert.equal(launch('meanwhile'), list);
-  assert.equal(launch('plang', 'show', id), detail);
+  assert.equal(launch('plang', 'show', id, '--details'), detail);
 });
 
 test('missing IDs fail clearly and never change other tasks', () => {

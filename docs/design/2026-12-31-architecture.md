@@ -27,6 +27,17 @@ Terminal · meanwhile or plang
 
 No web server, background watcher or agent runtime is required for these milestones. Pi remains a candidate for later conversations. The choice of model must leave task identity unchanged.
 
+## Keep the core usable without a terminal
+
+**Return data and decisions from the core.** Keep prompts, row numbers, terminal formatting and output in `cli.ts`, `*-cli.ts` and `terminal.ts`. The source tree stays flat.
+
+1. **Discover.** `searchWork` in `discover.ts` returns every match, the totals and the groups eligible for import. The terminal decides how many rows to show.
+2. **Choose.** `proposeImport` in `selection.ts` returns a selection or identifies a decision the caller must make. A caller can resolve conflicting links without parsing terminal text.
+3. **Confirm.** `previewImport` and `previewBatch` in `import.ts` validate the selection. Only confirmation writes the records.
+4. **Inspect.** `listWork` returns the recorded anchor state. `readNotes` and `readHistory` expose the underlying evidence and gaps.
+
+See [the test client](../../test/headless.mjs) for a complete example. The journey test runs it with a disposable profile and verifies that it writes nothing to the terminal.
+
 ## What belongs where
 
 | Owner | Data | Rule |

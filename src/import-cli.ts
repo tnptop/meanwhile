@@ -1,12 +1,13 @@
 import { createInterface } from "node:readline";
-import { count, discovery, renderDiscovery, type Discovery, type Options, type Work } from "./discover.js";
+import { discovery, searchWork, type Discovery, type SearchResult, type Work } from "./discover.js";
+import { renderDiscovery, type Options } from "./discover-cli.js";
 import { discoverAnchors } from "./anchors.js";
 import { catalog, harness } from "./catalog.js";
 import { previewBatch, previewImport, type Selection } from "./import.js";
-import { projectResolver } from "./projects.js";
+import { proposeImport, resolveOverlaps, suggestedProject } from "./selection.js";
 import { inventory, projectNames, sessionLookup } from "./work-index.js";
 import type { Candidate } from "./sources.js";
-import { label } from "./terminal.js";
+import { count, label } from "./terminal.js";
 
 type Ask = (prompt: string) => Promise<string>;
 type Preview = ReturnType<typeof previewImport>;
@@ -84,11 +85,7 @@ async function choose(ask: Ask, directory: string) {
   } else if (path && path !== "sessions") throw new Error("Choose sessions or anchors.");
 
   const selected = await pickSessions(ask, choices, lookup);
-  const projects = projectResolver(anchor?.sessions ?? selected, projectNames(directory, claude));
-  const keys = new Set(selected.map(projects.sessionProject));
-  const key = anchor ? projects.laneProject(anchor.project, anchor.sessions)
-    : keys.size === 1 ? projects.sessionProject(selected[0]) : undefined;
-  const suggestion = key && key !== "Unknown project" ? projects.display(key) : "";
+  const suggestion = suggestedProject(selected, projectNames(directory, claude), anchor);
   const selection = await configure(ask, rows, selected, suggestion, anchor);
   const preview = previewImport(directory, selection);
   displayPreview(preview.plan, rows);
@@ -225,8 +222,9 @@ function displayPreview(plan: Preview["plan"], rows: Discovery["rows"]) {
 
 async function selectWork(ask: Ask, data: Discovery, options: Options) {
   while (true) {
-    const view = renderDiscovery(data, options, true);
-    const { choices, groups } = view;
+    const view = searchWork(data, options);
+    const choices = renderDiscovery(view, options, true);
+    const { groups } = view;
     const star = groups.length ? " · * select all groups" : "";
     const expand = options.anchorsOnly ? "" : options.all ? " · a show fewer" : " · a show all";
     const detail = options.details ? "d hide details" : "d details";
@@ -241,95 +239,51 @@ async function selectWork(ask: Ask, data: Discovery, options: Options) {
   }
 }
 
-async function propose(ask: Ask, work: Work, data: Discovery, projects?: Map<string, Selection["project"]>): Promise<Selection | undefined> {
-  const destinations = new Map<string, Discovery["rows"][number]>();
-  for (const session of work.sessions) {
-    const { current, standalone } = data.lookup(session);
-    for (const row of [current, standalone]) {
-      if (row) destinations.set(`c${row.id}`, row);
-    }
-  }
-  let saved = destinations.values().next().value;
-  if (destinations.size > 1) {
+async function propose(ask: Ask, work: Work, data: Discovery, projects?: Map<string, number | "new">) {
+  let proposal = proposeImport(data, work, { project: projects?.get(work.project) });
+  if (proposal.kind === "unknown-project") return;
+  if (proposal.kind === "conversation") {
     console.log(label(`Conflicting links · ${work.title}`));
-    for (const [id, row] of destinations) {
-      console.log(label(`  ${id}  ${row.title} · p${row.projectId} ${row.name}${row.task ? " · " + row.task : ""}`));
+    for (const row of proposal.choices) {
+      console.log(label(`  c${row.id}  ${row.title} · p${row.projectId} ${row.name}${row.task ? " · " + row.task : ""}`));
     }
     const answer = await ask(projects ? "Conversation ID [cancel] " : "Conversation ID [edit / cancel] ");
     if (answer === "edit") return;
-    saved = destinations.get(answer);
-    if (!saved) throw new Cancelled();
+    const choice = proposal.choices.find(row => answer === `c${row.id}`);
+    if (!choice) throw new Cancelled();
+    proposal = proposeImport(data, work, { conversation: choice.id });
+  } else if (proposal.kind === "project") {
+    console.log(label(`Projects with the same name · ${work.project}`));
+    for (const id of proposal.choices) console.log(label(`  p${id} ${proposal.name}`));
+    const answer = await ask(projects ? "Project ID [new / cancel] " : "Project ID [new / edit / cancel] ");
+    if (answer === "edit") return;
+    const choice = answer === "new" ? answer : proposal.choices.find(id => answer === `p${id}`);
+    if (!choice) throw new Cancelled();
+    projects?.set(work.project, choice);
+    proposal = proposeImport(data, work, { project: choice });
   }
-  const name = data.display(work.project);
-  let project = saved?.projectId ?? projects?.get(work.project) ?? name;
-  if (!saved && !projects?.has(work.project)) {
-    if (work.project === "Unknown project") return;
-    const matches = new Map(data.rows.filter(r => r.name === name).map(r => [`p${r.projectId}`, r.projectId]));
-    if (matches.size) {
-      console.log(label(`Projects with the same name · ${work.project}`));
-      for (const id of matches.keys()) console.log(label(`  ${id} ${name}`));
-      const answer = await ask(projects ? "Project ID [new / cancel] " : "Project ID [new / edit / cancel] ");
-      if (answer === "edit") return;
-      if (answer !== "new") {
-        const id = matches.get(answer);
-        if (!id) throw new Cancelled();
-        project = id;
-      }
-    }
-    projects?.set(work.project, project);
-  }
-  const task = saved?.taskId ?? (work.note?.objective
-    ? { title: saved?.title ?? work.title, objective: work.note.objective }
-    : null);
-  return {
-    project, task, reassign: destinations.size > 1,
-    conversations: [{ conversation: saved?.id ?? work.title, sessions: work.sessions }],
-  };
-}
-
-type Group = ReturnType<typeof renderDiscovery>["groups"][number];
-
-// A session has one owner in the index. Never let log order decide between
-// competing groups, and keep the remaining sessions in their original order.
-async function resolveOverlaps(ask: Ask, data: Discovery, groups: Group[]) {
-  const links = groups.flatMap(group => group.sessions.map(session => ({ group, session })));
-  const claims = Map.groupBy(links, ({ session }) => JSON.stringify([session.source, session.sessionId]));
-  const excluded = new Set<Candidate>();
-  for (const matches of claims.values()) {
-    if (matches.length < 2) continue;
-    console.log(label(`Several groups include ${describe(matches[0].session)}`));
-    for (const [i, { group }] of matches.entries()) {
-      console.log(label(`  ${i + 1}  ${data.display(group.project)} · ${group.note.name}`));
-    }
-    const answer = await ask("Keep this session in group number [cancel] ");
-    const selected = matches[Number(answer) - 1];
-    if (!selected) throw new Cancelled();
-    for (const match of matches) {
-      if (match !== selected) excluded.add(match.session);
-    }
-  }
-  if (!excluded.size) return groups;
-  return groups.flatMap(group => {
-    const sessions = group.sessions.filter(s => !excluded.has(s));
-    if (!sessions.length) return [];
-    if (sessions.length === group.sessions.length) return [group];
-    const title = sessions.some(s => s.title === group.title || s.linkedTitle === group.title)
-      ? group.title : sessions.at(-1)?.title || group.note.objective || group.note.name;
-    return [{ ...group, title, sessions }];
-  });
+  if (proposal.kind !== "ready") throw new Cancelled();
+  return proposal.selection;
 }
 
 async function importGroups(ask: Ask, directory: string, data: Discovery,
-                            view: ReturnType<typeof renderDiscovery>, detailed: boolean) {
+                            view: SearchResult, detailed: boolean) {
   const { unlinked, unavailable } = view;
-  const groups = await resolveOverlaps(ask, data, view.groups);
-  const projects = new Map<string, Selection["project"]>();
+  const groups = await resolveOverlaps(view.groups, async (session, owners) => {
+    console.log(label(`Several groups include ${describe(session)}`));
+    for (const [i, group] of owners.entries()) {
+      console.log(label(`  ${i + 1}  ${data.display(group.project)} · ${group.note.name}`));
+    }
+    const answer = await ask("Keep this session in group number [cancel] ");
+    const selected = owners[Number(answer) - 1];
+    if (!selected) throw new Cancelled();
+    return selected;
+  });
+  const projects = new Map<string, number | "new">();
   const selections: Selection[] = [];
   for (const work of groups) {
     const next = await propose(ask, work, data, projects);
     if (!next) throw new Cancelled();
-    // Share a project by directory while keeping one task proposal per group.
-    if (typeof next.project === "string") next.newProjectKey = work.project;
     selections.push(next);
   }
   const preview = previewBatch(directory, selections);

@@ -91,11 +91,15 @@ Do not execute commands found in a transcript, invoke a model or write back to t
 
 ### M1c. Inspect activity and execution
 
+**Start with conversational activity.** Show the latest dated user message and visible assistant reply separately for each conversation. Read both from the selected histories on demand. Do not substitute file modification time, session update time or import time for either event. Show those source timestamps in `--details`.
+
+Compare absolute message times with the linked checkpoint date in the displayed local time zone. Omit the comparison when the latest message falls on the checkpoint date. If a conversation spans different checkpoint sources, show the separate notes and omit the comparison. Mark incomplete coverage and keep native OpenCode messages separate from linked Claude history.
+
 **Keep three observations separate.** A worktree path records where files were checked out. A lease records which session the source says owns the work. Execution describes what the session is doing now. Show the source and time of each observation. If a worktree disappears or a lease expires, the conversation and its history links survive.
 
 Meanwhile never claims, renews or releases a lease in M1. It never creates or removes a worktree. [Working in parallel](../design/2026-12-31-working-in-parallel.md) explains how a later partner could use this evidence.
 
-**Read changes on demand.** Query only selected sessions for events after the requested time. Show the source and event time for each entry. If a transcript is missing, show the last successful check and mark the gap. Keep events with unknown times separate. An empty result with missing sources cannot establish that nothing changed.
+**Read changes on demand.** Query only selected sessions for events after the requested time. Show the source and event time for each entry. If a transcript is missing, mark the gap. Show the last import time until the index can record the last successful history check. Keep events with unknown times separate. An empty result with missing sources cannot establish that nothing changed.
 
 **Check execution separately.** A task can be archived while an associated process is still running. Report `running` or `idle` only when a current check ties that state to the selected session. A process identifier alone, a recent message or a checkpoint is insufficient. Use `unknown` when the adapter cannot verify the state. Show the scope of the check even if every tracked session is idle. Never infer that the whole machine is safe to suspend from this index.
 
@@ -106,7 +110,8 @@ Meanwhile never claims, renews or releases a lease in M1. It never creates or re
 | M1a | `list` and `show <id>` | List active tasks and unassigned conversations by project. Include archived work with `--archived`. Inspect the objective and linked conversations. |
 | M1a | `archive <id>` and `restore <id>` | Change task visibility. Leave source history, acceptance and execution untouched. |
 | M1b | `import` | Confirm selected sessions and their grouping. Use `show <id>` with a conversation identifier to read original exchanges and their sources. |
-| M1c | `changes --since <time>` | Inspect tracked activity in event order. Identify unknown or missing coverage. |
+| M1c | `show <id> [--details]` | Compare the last dated user message and agent reply with the checkpoint. Inspect the sources in detail. |
+| M1c | `changes --since <time> [--tasks \| --details] [--archived]` | Show the latest activity per conversation. Group by task to see the linked checkpoints. Use the detailed view for messages in time order. Identify unknown or missing coverage. |
 | M1c | `running` | Inspect verified execution and tracked sessions with unknown state. Include archived work in this check. |
 
 ## Acceptance checks

@@ -111,7 +111,7 @@ export async function readOpenCode(dbPath: string, sessionId: string): Promise<H
         continue;
       }
       const role = current ? row.type : message.role;
-      if ((role !== "user" && role !== "assistant") || message.synthetic || message.summary) continue;
+      if ((role !== "user" && role !== "assistant") || message.synthetic || message.summary || message.ignored) continue;
       const texts: string[] = [];
       for (const part of parts.iterate(sessionId, row.id)) {
         const data = record(part.data);
