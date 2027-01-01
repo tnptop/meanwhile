@@ -5,6 +5,7 @@
 | Question | Read | Status |
 |---|---|---|
 | What should it feel like to return from a meeting? | [The mental workplace](vision/2026-12-31-the-mental-workplace.md) | Proposal |
+| Why include work I already saw in my morning briefing? | [Bearings · Returning to a train of thought](design/2027-01-01-bearings.md) | Accepted |
 | How can I scroll back if the model starts fresh? | [Conversation lifetimes](design/2026-12-28-conversation-lifetimes.md) | Proposal |
 | What changes when I ask about another task? | [Continuity and coordination](design/2026-12-28-continuity-and-coordination.md) | Accepted |
 | When should independent work come back to the team? | [Working in parallel](design/2026-12-31-working-in-parallel.md) | Proposal |
