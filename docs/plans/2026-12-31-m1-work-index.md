@@ -101,7 +101,11 @@ Meanwhile never claims, renews or releases a lease in M1. It never creates or re
 
 **Read changes on demand.** Query only selected sessions for events after the requested time. Show the source and event time for each entry. If a transcript is missing, mark the gap. Show the last import time until the index can record the last successful history check. Keep events with unknown times separate. An empty result with missing sources cannot establish that nothing changed.
 
-**Check execution separately.** A task can be archived while an associated process is still running. Report `running` or `idle` only when a current check ties that state to the selected session. A process identifier alone, a recent message or a checkpoint is insufficient. Use `unknown` when the adapter cannot verify the state. Show the scope of the check even if every tracked session is idle. Never infer that the whole machine is safe to suspend from this index.
+**Check execution separately.** Start with current sessions in the active Claude Code profile. Include sessions the user has yet to import. Attach project and conversation names by profile and full session identifier, even for archived tasks. Leave the index unchanged.
+
+**Separate blocked jobs from live requests.** Count a blocked background job as waiting only when the check verifies a live process. Show blocked jobs with no reported process as one count and expand them in `--details`. A background job reported as working without a process stays visible as running between steps.
+
+A process identifier alone, a recent message or a checkpoint is insufficient. Use `unknown` when a listed session has uncertain state. Keep unmatched imports in `--details` and coverage warnings in the summary. Distinguish a failed check from an empty list. Never infer that the whole machine is safe to suspend.
 
 ## Commands across M1
 
@@ -112,7 +116,7 @@ Meanwhile never claims, renews or releases a lease in M1. It never creates or re
 | M1b | `import` | Confirm selected sessions and their grouping. Use `show <id>` with a conversation identifier to read original exchanges and their sources. |
 | M1c | `show <id> [--details]` | Compare the last dated user message and agent reply with the checkpoint. Inspect the sources in detail. |
 | M1c | `changes --since <time> [--tasks \| --details] [--archived]` | Show the latest activity per conversation. Group by task to see the linked checkpoints. Use the detailed view for messages in time order. Identify unknown or missing coverage. |
-| M1c | `running` | Inspect verified execution and tracked sessions with unknown state. Include archived work in this check. |
+| M1c | `running [--details]` | List running, waiting, idle and unverified sessions. Expand for identifiers, reasons and imports outside the live list. |
 
 ## Acceptance checks
 
@@ -121,7 +125,7 @@ Use synthetic records in a temporary workspace. Include an unselected session, t
 1. **Selectivity.** Cancel a preview. Confirm that no new work records exist. Import only selected sessions. Repeat the import and check the counts and identifiers.
 2. **Continuity.** Restart from another directory with no credentials or model access. Confirm that the same tasks, associations, last exchanges and evidence locations are available. Verify archive and restore.
 3. **Independence.** Simulate a missing worktree and an expired lease. Remove the optional notes source from the test configuration. Preserve the confirmed objective and conversation links. Make one transcript unavailable and verify that its conversation remains visible with a clear warning.
-4. **Truthfulness.** Simulate a running session on an archived task and a stale process identifier on another task. Verify that `running` reports the first as running and the second as unknown. Append an incomplete record after a message claiming that checks passed. Verify that `changes` shows the claim as a message and flags the gap.
+4. **Truthfulness.** Simulate a running session on an archived task and a stale process identifier on another task. Verify that `running` reports the first as running and the second as unknown. Check that four blocked jobs with no process leave the live waiting count at zero. Append an incomplete record after a message claiming that checks passed. Verify that `changes` shows the claim as a message and flags the gap.
 5. **Isolation.** Compare the original source records before and after. Confirm that the import never changes them and that no unselected message bodies appear in the local index or diagnostic output.
 
 **Exit criterion.** Recover the selected workplace without reopening the original terminal tabs. [Bearings](../design/2026-12-28-continuity-and-coordination.md#proposed-test-for-bearings) will add interpretation and the timed orientation test later.

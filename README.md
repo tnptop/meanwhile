@@ -6,7 +6,7 @@ You leave for a meeting with several AI agents working on different tasks. When 
 
 Meanwhile is a personal workspace for answering that question across projects and coding tools.
 
-**Status** — The command-line interface (CLI) can discover work before import, link selected Claude Code and OpenCode sessions, organize conversations and read their original exchanges. It shows the last dated user message and visible agent response for each conversation. You can also check activity across conversations since a date or time. Execution checks and Bearings are planned.
+**Status** — The command-line interface (CLI) can discover work, link selected Claude Code and OpenCode sessions, and show recent activity by task. It also lists current Claude Code sessions before you import any work. Live OpenCode checks and Bearings are planned.
 
 [Explore the vision and design](docs/README.md)
 
@@ -131,6 +131,32 @@ Use `--tasks` for checkpoints or `--details` for message excerpts. Both views su
 **Check coverage.** Meanwhile reads the sessions you imported, including parked work and conversations without tasks. Add `--archived` to include archived tasks. New messages in those sessions appear automatically when you run the command. Import new sessions separately.
 
 Messages without usable times appear separately because they may fall outside the period. For missing or damaged histories, Meanwhile shows a warning and the last import time. The index does not record when a transcript was last read successfully.
+
+### Check what is running
+
+```sh
+node dist/cli.js running
+node dist/cli.js running --details
+```
+
+**You can run this before your first import.** Meanwhile asks the installed Claude Code CLI for the [current sessions in the active profile](https://code.claude.com/docs/en/agent-view#list-sessions-as-json) with `claude agents --json`. The command leaves the work index unchanged.
+
+- **Imported sessions** appear under their project with the conversation name and IDs. A match requires the same profile and full session identifier. Archived work stays visible.
+- **Not imported** lists other sessions by folder and name when available. A session without an identifier can appear here too. Meanwhile never assigns a task based on the name or folder.
+- **Details** adds identifiers and the reason for each state. Earlier imports missing from the live list appear separately here. Their absence cannot establish that they closed.
+
+| State | What the check found |
+|---|---|
+| Running | Claude Code reports a busy interactive session or ongoing background work. A working job with no reported process appears as `between steps`. |
+| Waiting | A live process is waiting for input or its background job is blocked. |
+| Idle | A live session explicitly reports that it is idle. |
+| Unknown | A listed session has conflicting reports, an unverified process or an unrecognized state. |
+
+**Blocked jobs without a process** appear as a separate count below the live sessions. Use `running --details` to see their names and job identifiers. The listing alone cannot tell you whether they still need attention.
+
+**Check the scope before closing your laptop.** A failed listing produces a warning. An empty listing means Claude Code reported no sessions for this profile. Other profiles, harnesses and independent processes may still be working.
+
+**OpenCode is outside this check.** The imported database and linked Claude transcript cannot confirm current execution. OpenCode reports [active sessions for a specific server](https://opencode.ai/docs/build/api). Meanwhile avoids calling `opencode api` automatically because that command [can start a background service](https://opencode.ai/docs/troubleshooting/).
 
 ### Local sources
 

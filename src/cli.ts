@@ -3,6 +3,8 @@ import { InvalidCutoff } from "./changes.js";
 import { printChanges } from "./changes-cli.js";
 import { discovery, nameProject, searchWork } from "./discover.js";
 import { renderDiscovery } from "./discover-cli.js";
+import { checkExecution } from "./execution.js";
+import { printExecution } from "./execution-cli.js";
 import { printConversations } from "./history-cli.js";
 import { importWork } from "./import-cli.js";
 import { label } from "./terminal.js";
@@ -21,6 +23,7 @@ Usage
   meanwhile show <task ID> [--details]
   meanwhile show <conversation ID> [--details] [--all] [--linked]
   meanwhile changes --since <date or timestamp> [--tasks | --details] [--archived]
+  meanwhile running [--details]
   meanwhile archive <task ID>
   meanwhile restore <task ID>
 
@@ -119,6 +122,10 @@ async function main(args: string[]): Promise<number> {
         await printChanges(directory(), args[2], { tasks, details, includeArchived: flags.includes("--archived") });
         return 0;
       }
+    }
+    if (command === "running" && (args.length === 1 || (args.length === 2 && arg === "--details"))) {
+      printExecution(await checkExecution(directory()), arg === "--details");
+      return 0;
     }
     if (command === "list" && (args.length <= 1 || (args.length === 2 && arg === "--archived"))) {
       printList(listWork(directory(), arg === "--archived"));

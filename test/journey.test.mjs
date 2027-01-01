@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
@@ -1114,4 +1114,203 @@ test('changes --tasks keeps unassigned work visible and summarizes undated messa
   assert.match(view, /reporting\n\s+c2 +Title extra.*Last response +· 2026-12-22 14:00:00/s);
   assert.match(view, /Unknown time.*c1 +Check repeat orders · 8 messages.*c2 +Title extra · 4 messages/s);
   assert.doesNotMatch(view, /Compare totals|Private reply/);
+});
+
+test('running reports missing coverage separately from an empty list, history and stale leases', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-running-'));
+  const { run, index, files, anchor } = setup(tmp.path);
+  assert.match(run(['running']), /Live session list unavailable/);
+  assert.equal(existsSync(index), false);
+  appendFileSync(anchor, 'pid: 99999999\n');
+  appendFileSync(files[0], timedTurn('assistant', new Date().toISOString(), 'The task is finished'));
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['archive', 't1']);
+  const snapshot = readFileSync(index);
+  const view = run(['running']);
+  assert.match(view, /Live session list unavailable/);
+  assert.doesNotMatch(view, /0 running|no sessions|No live session match/i);
+  assert.match(runningWithClaude(tmp.path, []), /reported no sessions/);
+  assert.doesNotMatch(view, /task is finished|safe to|Title extra|99999999|\.jsonl/i);
+  const detail = run(['running', '--details']);
+  assert.match(detail, /t1 +c1 .*archived.*Claude Code.*one.*two/is);
+  assert.doesNotMatch(detail, /No live session match/);
+  assert.deepEqual(snapshot, readFileSync(index));
+  assert.match(run(['running', '--all'], [], 2), /Invalid command/);
+});
+
+// A disposable command on PATH supplies the same public listing as Claude Code.
+function runningWithClaude(home, records, flags = [], env = {}) {
+  const bin = join(home, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh
+[ "$*" = "agents --json" ] || exit 1
+printf '%s\\n' "$LISTING"
+`, { mode: 0o700 });
+  return execFileSync(process.execPath, [cli, 'running', ...flags], {
+    cwd: home, env: { HOME: home, PATH: bin, LISTING: JSON.stringify(records), ...env }, encoding: 'utf8', timeout: 5000,
+  });
+}
+
+test('running matches live Claude sessions by profile and full identifier even after archive', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-live-'));
+  const { run } = setup(tmp.path);
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['archive', 't1']);
+  const live = { kind: 'interactive', pid: process.pid, status: 'busy', name: 'Private session title' };
+  const records = [{ ...live, sessionId: 'one' }, { ...live, sessionId: 'two', status: 'idle' },
+    { ...live, sessionId: 'one-extra', name: 'Extra review' }];
+  const view = runningWithClaude(tmp.path, records);
+  assert.match(view, /2 running · 0 waiting · 1 idle · 0 unknown/);
+  assert.match(view, /reporting\n +Running +t1 +c1 +Check repeat orders .*archived.*Idle +t1 +c1/s);
+  assert.match(view, /Not imported\n +Running +Extra review/);
+  assert.doesNotMatch(view, /Private session|one-extra|safe to/);
+  const details = runningWithClaude(tmp.path, records, ['--details']);
+  assert.match(details, /one .*busy.*Idle.*two .*idle.*one-extra/s);
+  const wrong = runningWithClaude(tmp.path, records, [], { CLAUDE_CONFIG_DIR: join(tmp.path, 'other') });
+  assert.match(wrong, /2 running · 0 waiting · 1 idle · 0 unknown.*Not imported.*Outside the active profile · 2 imported sessions/s);
+  assert.doesNotMatch(wrong, /Check repeat orders|archived/);
+  const stale = runningWithClaude(tmp.path, [{ ...live, sessionId: 'one', pid: 99999999 }, records[2]]);
+  assert.match(stale, /1 running · 0 waiting · 0 idle · 1 unknown.*No verified live process/s);
+});
+
+test('running distinguishes waiting for input from work between background steps', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-waiting-'));
+  const { run } = setup(tmp.path);
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  const loop = { sessionId: 'one', kind: 'background', state: 'working' };
+  const waiting = { sessionId: 'two', kind: 'interactive', status: 'waiting', pid: process.pid, waitingFor: 'Private question' };
+  const view = runningWithClaude(tmp.path, [{ ...loop, pid: process.pid, status: 'idle' }, waiting], ['--details']);
+  assert.match(view, /1 running · 1 waiting · 0 idle · 0 unknown/);
+  assert.match(view, /Running.*Background.*Waiting.*input/s);
+  assert.doesNotMatch(view, /Private question/);
+  const blocked = { kind: 'background', sessionId: 'two', state: 'blocked', id: 'job2' };
+  const paused = runningWithClaude(tmp.path, [loop, blocked]);
+  assert.match(paused, /1 running · 0 waiting · 0 idle · 0 unknown/);
+  assert.match(paused, /Running +t1 +c1 +Check repeat orders · between steps/);
+  assert.doesNotMatch(view, /between steps/);
+  assert.match(paused, /1 blocked background job without a process · --details/);
+  const detail = runningWithClaude(tmp.path, [loop, blocked], ['--details']);
+  assert.match(detail, /1 blocked background job without a process\n +reporting \/ t1 +c1 +Check repeat orders.*job2/s);
+  assert.doesNotMatch(detail, /No live session match|Waiting /);
+  const live = runningWithClaude(tmp.path, [{ ...blocked, pid: process.pid, status: 'waiting' }]);
+  assert.match(live, /1 waiting.*Waiting +t1 +c1/s);
+  assert.doesNotMatch(live, /without a process/);
+  assert.match(runningWithClaude(tmp.path, [loop, loop, { ...waiting, status: 'unexpected' }]), /2 unknown/);
+  const failed = runningWithClaude(tmp.path, { error: 'Private failure' });
+  assert.match(failed, /Live session list unavailable/);
+  assert.doesNotMatch(failed, /Private failure|0 running/);
+});
+
+test('running never substitutes a linked Claude process for native OpenCode evidence', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-native-'));
+  const { run } = setup(tmp.path);
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  run(['import', 'Review in OpenCode'], ['1', 'p1', 'yes']);
+  const records = ['one', 'two', 'native', 'mapped'].map(sessionId =>
+    ({ sessionId, kind: 'interactive', pid: process.pid, status: 'idle' }));
+  const view = runningWithClaude(tmp.path, records);
+  assert.match(view, /0 running · 0 waiting · 4 idle · 0 unknown/);
+  assert.match(view, /Not imported.*Idle +native.*Idle +mapped.*OpenCode.*not checked/s);
+  assert.doesNotMatch(view, /Review in OpenCode|safe to|all idle/i);
+  const idle = runningWithClaude(tmp.path, records, ['--details']);
+  assert.match(idle, /OpenCode \/ native · No live server check/);
+});
+
+test('running scopes an all-idle result to the active profile and rejects a stale background process', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-idle-'));
+  const { run } = setup(tmp.path);
+  run(['import', 'Check repeat orders'], ['1', 'yes']);
+  const one = { sessionId: 'one', kind: 'background', state: 'done', pid: process.pid, status: 'idle' };
+  const two = { sessionId: 'two', kind: 'interactive', pid: process.pid, status: 'idle' };
+  const view = runningWithClaude(tmp.path, [one, two]);
+  assert.match(view, /active profile.*0 running · 0 waiting · 2 idle · 0 unknown.*Idle +t1 +c1.*Idle +t1 +c1/s);
+  assert.doesNotMatch(view, /safe|suspend|close the lid/i);
+  const stale = runningWithClaude(tmp.path, [{ ...one, state: 'working', pid: 99999999 }, two]);
+  assert.match(stale, /0 running · 0 waiting · 1 idle · 1 unknown/);
+});
+
+test('running shows named sessions before the first import without creating an index', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-new-'));
+  const view = runningWithClaude(tmp.path, [
+    { kind: 'interactive', sessionId: 'fresh', status: 'idle', pid: process.pid, name: 'Review the invoice' },
+    { kind: 'background', state: 'working', id: 'job37', cwd: '/private/reporting' },
+    { kind: 'interactive', status: 'waiting', pid: process.pid, name: 'Confirm\nrate\u001b', waitingFor: 'Private question' },
+  ]);
+  assert.match(view, /1 running · 1 waiting · 1 idle · 0 unknown/);
+  assert.match(view, /Not imported.*Running +reporting.*job37.*Waiting +Confirm rate.*Idle +Review the invoice/s);
+  assert.doesNotMatch(view, /Private question|\/private|\u001b/);
+  assert.equal(existsSync(join(tmp.path, '.meanwhile')), false);
+});
+
+test('running shows four live conversations and leaves twenty earlier sessions in details', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-resets-'));
+  const { run, index, log, files } = setup(tmp.path);
+  const records = [];
+  for (let task = 0; task < 4; task++) {
+    const name = 'Invoice review ' + task;
+    const note = join(tmp.path, '.claude/task-anchors/reporting', 'group' + task + '.md');
+    writeFileSync(note, 'STATE 2026-12-20 | ACTIVE | next: check\n' + name + '\n');
+    const lane = join(dirname(dirname(log)), 'group' + task);
+    mkdirSync(lane);
+    for (let n = 0; n < 6; n++) {
+      const sessionId = 'group' + task + '-session' + n;
+      const file = join(dirname(files[0]), sessionId + '.jsonl');
+      writeFileSync(file, message('user', 'Private conversation'));
+      appendFileSync(join(lane, 'log'), sessionId + '\t' + file + '\n');
+      if (n === 5) records.push({ sessionId, kind: 'interactive', pid: process.pid, status: 'idle' });
+    }
+  }
+  run(['import', 'Invoice review '], ['*', 'yes']);
+  const before = readFileSync(index);
+  const summary = runningWithClaude(tmp.path, records);
+  assert.match(summary, /0 running · 0 waiting · 4 idle · 0 unknown/);
+  for (let i = 0; i < 4; i++) assert.match(summary, new RegExp('Idle +t[0-9]+ +c[0-9]+ +Invoice review ' + i));
+  assert.doesNotMatch(summary, /Private|No live session match|Not imported/);
+  const detail = runningWithClaude(tmp.path, records, ['--details']);
+  assert.equal(detail.match(/No live session match/g)?.length, 20);
+  assert.deepEqual(readFileSync(index), before);
+});
+
+test('running still shows live work when the index cannot supply labels', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-damaged-'));
+  const { run, index } = setup(tmp.path);
+  run(['list']);
+  writeFileSync(index, 'not a database');
+  const view = runningWithClaude(tmp.path, [{ kind: 'background', state: 'working', name: 'Review totals' }]);
+  assert.match(view, /1 running.*Work index unavailable.*Review totals/s);
+  assert.doesNotMatch(view, /Not imported/);
+  assert.equal(readFileSync(index, 'utf8'), 'not a database');
+});
+
+test('running flags ambiguous records without presenting either process as the match', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-conflicts-'));
+  const record = { kind: 'interactive', status: 'busy', sessionId: 'conflict', pid: process.pid };
+  const view = runningWithClaude(tmp.path, [
+    { ...record, name: 'First label' }, { ...record, name: 'Second label', status: 'idle' }, null,
+  ], ['--details']);
+  assert.match(view, /0 running · 0 waiting · 0 idle · 2 unknown/);
+  assert.match(view, /conflict.*Multiple session matches.*Invalid session record/s);
+  assert.doesNotMatch(view, /First label|Second label|PID/);
+});
+
+test('running collapses four processless blocked jobs alongside four live idle sessions', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'meanwhile-blocked-'));
+  const blocked = [1, 2, 3, 4].map(i => ({
+    kind: 'background', state: 'blocked', name: 'Old review ' + i, id: 'job' + i,
+  }));
+  const idle = [1, 2, 3, 4].map(i => ({
+    kind: 'interactive', status: 'idle', pid: process.pid, name: 'Current review ' + i,
+  }));
+  const view = runningWithClaude(tmp.path, [...blocked, ...idle]);
+  assert.match(view, /0 running · 0 waiting · 4 idle · 0 unknown/);
+  assert.equal(view.match(/Idle +Current review/g)?.length, 4);
+  assert.match(view, /4 blocked background jobs without a process · --details/);
+  assert.doesNotMatch(view, /Old review|job[1-4]|Waiting /);
+  const details = runningWithClaude(tmp.path, blocked, ['--details']);
+  assert.match(details, /0 running · 0 waiting · 0 idle · 0 unknown/);
+  assert.doesNotMatch(details, /reported no sessions|--details|Waiting /);
+  for (const job of blocked) assert.ok(details.includes(job.name + ' · ' + job.id));
+  const stale = runningWithClaude(tmp.path, [{ ...blocked[0], pid: 99999999 }]);
+  assert.match(stale, /1 unknown.*Background process no longer verified/s);
+  assert.doesNotMatch(stale, /without a process/);
 });
